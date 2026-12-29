@@ -1117,9 +1117,9 @@ struct DanmakuOverlay: View {
         anchorDate = now
     }
 
-    private func rateChanged(_ oldRate: Float) {
+    private func rateChanged(_ oldRate: Double) {
         let now = Date()
-        let oldSpeed = Double(max(Float(0.1), oldRate))
+        let oldSpeed = max(0.1, oldRate)
         anchorTime = advanced(from: anchorTime, at: anchorDate, to: now, moving: playing, speed: oldSpeed)
         anchorDate = now
     }
