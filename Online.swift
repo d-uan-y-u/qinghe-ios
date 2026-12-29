@@ -1062,58 +1062,73 @@ struct DanmakuOverlay: View {
     @State private var anchorDate: Date = Date()
 
     var body: some View {
+        stage
+            .allowsHitTesting(false)
+            .onAppear { reanchor(time) }
+            .onChange(of: time) { _, value in timeChanged(value) }
+            .onChange(of: playing) { wasPlaying, _ in playingChanged(wasPlaying) }
+            .onChange(of: rate) { oldRate, _ in rateChanged(oldRate) }
+            .onChange(of: active) { _, on in
+                if on { reanchor(time) }
+            }
+    }
+
+    private var stage: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !active || comments.isEmpty)) { timeline in
             let current = playbackTime(at: timeline.date)
             Canvas { context, size in
                 draw(in: &context, size: size, at: current)
             }
         }
-        .allowsHitTesting(false)
-        .onAppear {
-            anchorTime = time
-            anchorDate = Date()
+    }
+
+    private func reanchor(_ value: Double) {
+        anchorTime = value
+        anchorDate = Date()
+    }
+
+    private func advanced(from start: Double, at date: Date, to now: Date, moving: Bool, speed: Double) -> Double {
+        guard moving else { return start }
+        let dt: Double = max(0, now.timeIntervalSince(date))
+        let factor: Double = max(0.1, speed)
+        return start + dt * factor
+    }
+
+    private func timeChanged(_ value: Double) {
+        let now = Date()
+        let predicted = playbackTime(at: now)
+        if !playing {
+            reanchor(value)
+            return
         }
-        .onChange(of: time) { _, value in
-            let now = Date()
-            let predicted = playbackTime(at: now)
-            if !playing {
-                anchorTime = value
-                anchorDate = now
-            } else {
-                let error = value - predicted
-                if abs(error) > 0.8 {
-                    anchorTime = value
-                    anchorDate = now
-                } else if abs(error) > 0.015 {
-                    // 平滑纠偏：只拉回 30% 误差，避免低频时钟更新造成肉眼可见跳动。
-                    anchorTime = predicted + error * 0.3
-                    anchorDate = now
-                }
-            }
-        }
-        .onChange(of: playing) { wasPlaying, _ in
-            let now = Date()
-            let current = anchorTime + (wasPlaying ? max(0, now.timeIntervalSince(anchorDate)) * max(0.1, rate) : 0)
-            anchorTime = current
+        let error: Double = value - predicted
+        if abs(error) > 0.8 {
+            reanchor(value)
+        } else if abs(error) > 0.015 {
+            // 平滑纠偏：只拉回 30% 误差，避免低频时钟更新造成肉眼可见跳动。
+            anchorTime = predicted + error * 0.3
             anchorDate = now
         }
-        .onChange(of: rate) { oldRate, _ in
-            let now = Date()
-            let current = anchorTime + (playing ? max(0, now.timeIntervalSince(anchorDate)) * Double(max(Float(0.1), oldRate)) : 0)
-            anchorTime = current
-            anchorDate = now
-        }
-        .onChange(of: active) { _, on in
-            if on {
-                anchorTime = time
-                anchorDate = Date()
-            }
-        }
+    }
+
+    private func playingChanged(_ wasPlaying: Bool) {
+        let now = Date()
+        anchorTime = advanced(from: anchorTime, at: anchorDate, to: now, moving: wasPlaying, speed: rate)
+        anchorDate = now
+    }
+
+    private func rateChanged(_ oldRate: Float) {
+        let now = Date()
+        let oldSpeed = Double(max(Float(0.1), oldRate))
+        anchorTime = advanced(from: anchorTime, at: anchorDate, to: now, moving: playing, speed: oldSpeed)
+        anchorDate = now
     }
 
     private func playbackTime(at date: Date) -> Double {
         guard playing else { return anchorTime }
-        return anchorTime + max(0, date.timeIntervalSince(anchorDate)) * max(0.1, rate)
+        let dt: Double = max(0, date.timeIntervalSince(anchorDate))
+        let factor: Double = max(0.1, rate)
+        return anchorTime + dt * factor
     }
 
     private func draw(in context: inout GraphicsContext, size: CGSize, at current: Double) {
