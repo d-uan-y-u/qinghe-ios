@@ -1680,10 +1680,10 @@ struct Cinema: View {
         clearPanel()
         engine.checkpoint()
         pip.detach()
-        // 先让系统把界面转回竖屏，旋转完成后再移除播放器，详情页直接以正确竖屏尺寸出现，不再闪跳撕裂。
-        InterfaceOrientation.lock(.portrait) {
-            DispatchQueue.main.async { close() }
-        }
+        // 不再等旋转回调再关：那 0.3~0.8 秒里播放器被锁成横屏内容塞在竖屏容器里，看起来就是“卡在画面”。
+        // 现在同时请求转回竖屏并立刻淡出播放器，详情页马上出现并跟着窗口顺滑转正。
+        InterfaceOrientation.lock(.portrait)
+        withAnimation(.easeOut(duration: 0.2)) { close() }
     }
     private func setHUD(_ value: HUDMessage?) {
         hudTask?.cancel()
@@ -1963,6 +1963,7 @@ struct Cinema: View {
         stage
             .ignoresSafeArea()
             .background(.black)
+            .preferredColorScheme(.dark)
             .statusBarHidden(true)
             .persistentSystemOverlays(.automatic)
             .onAppear { handleAppear() }

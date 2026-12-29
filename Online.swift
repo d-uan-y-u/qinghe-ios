@@ -31,8 +31,8 @@ enum OnlineContent {
     private static let ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15"
     private static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 18
-        config.timeoutIntervalForResource = 35
+        config.timeoutIntervalForRequest = 25
+        config.timeoutIntervalForResource = 75
         config.httpShouldSetCookies = false
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         return URLSession(configuration: config)
@@ -46,8 +46,9 @@ enum OnlineContent {
         if let cookie { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
         return req
     }
-    private static func json(_ url: URL, referer: String? = nil, cookie: String? = nil, headers: [String: String] = [:]) async throws -> [String: Any] {
+    private static func json(_ url: URL, referer: String? = nil, cookie: String? = nil, headers: [String: String] = [:], timeout: TimeInterval? = nil) async throws -> [String: Any] {
         var req = request(url, referer: referer, cookie: cookie)
+        if let timeout { req.timeoutInterval = timeout }
         for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
         let (data, resp) = try await session.data(for: req)
         if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
@@ -363,17 +364,27 @@ enum OnlineContent {
         var value = raw.trimmed
         while value.hasSuffix("/") { value.removeLast() }
         if value.hasSuffix("/api/v2") { value.removeLast(7) }
+        if value.hasSuffix("/danmusearch") { value.removeLast("/danmusearch".count) }
         while value.hasSuffix("/") { value.removeLast() }
         return value
+    }
+    private static func customTimeoutMessage(_ seconds: Int) -> NSError {
+        NSError(domain: "QingheOnline", code: -14, userInfo: [NSLocalizedDescriptionKey: "弹幕接口请求超时（\(seconds) 秒），请检查接口是否能访问或稍后重试"])
     }
 
     static func customDanmaku(show: Series, episode: Int, base: String) async throws -> [DanmakuItem] {
         let root = apiRoot(base)
-        guard !root.isEmpty, let encoded = show.title.baseTitle.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: "\(root)/api/v2/search/episodes?anime=\(encoded)") else {
+        var comps = URLComponents(string: root + "/api/v2/search/episodes")
+        comps?.queryItems = [URLQueryItem(name: "anime", value: show.title.baseTitle)]
+        guard !root.isEmpty, let url = comps?.url else {
             throw NSError(domain: "QingheOnline", code: -7, userInfo: [NSLocalizedDescriptionKey: "弹幕接口地址无效"])
         }
-        let obj = try await json(url)
+        let obj: [String: Any]
+        do {
+            obj = try await json(url, timeout: 45)
+        } catch let error as URLError where error.code == .timedOut {
+            throw customTimeoutMessage(45)
+        }
         let animes = obj["animes"] as? [[String: Any]] ?? []
         var chosenEpisode: Int64? = nil
         let marks = ["第\(episode)集", "第\(episode)话", "EP\(episode)", "E\(episode)"]
@@ -392,7 +403,12 @@ enum OnlineContent {
         guard let epID = chosenEpisode, let commentURL = URL(string: "\(root)/api/v2/comment/\(epID)?format=json&duration=true") else {
             throw NSError(domain: "QingheOnline", code: -8, userInfo: [NSLocalizedDescriptionKey: "弹幕服务没有匹配到这一集"])
         }
-        let result = try await json(commentURL)
+        let result: [String: Any]
+        do {
+            result = try await json(commentURL, timeout: 45)
+        } catch let error as URLError where error.code == .timedOut {
+            throw customTimeoutMessage(45)
+        }
         let rows = result["comments"] as? [[String: Any]] ?? []
         var items: [DanmakuItem] = []
         for (idx, row) in rows.enumerated() {
@@ -407,13 +423,33 @@ enum OnlineContent {
     }
 
     // MARK: 猫源自带弹幕接口（从猫源配置里读取出来的 danmaku 字段）
+    /// 猫源本机自带的弹幕接口（/danmusearch、/danmu/auto 等），由 Runtime 里的猫源脚本直接提供，可以正常调用。
+    static func catEntryIsLocalBuiltin(_ url: String) -> Bool {
+        let lower = url.trimmed.lowercased()
+        guard !lower.isEmpty else { return false }
+        let local = lower.contains("127.0.0.1") || lower.contains("localhost") || lower.contains("::1")
+        guard local else { return false }
+        return lower.contains("/danmusearch") || lower.contains("/danmu")
+    }
     /// 空壳接口：地址为空、相对路径或指向本机中转（127.0.0.1 / localhost / 局域网），本身没有独立弹幕后端。
+    /// 例外：本机猫源自己的 /danmusearch、/danmu 接口是可用的内置弹幕后端，不算空壳。
     static func catEntryIsShell(_ url: String) -> Bool {
         let lower = url.trimmed.lowercased()
         if lower.isEmpty { return true }
         if lower.hasPrefix("/") || lower.hasPrefix("./") { return true }
+        if catEntryIsLocalBuiltin(lower) { return false }
         if lower.contains("127.0.0.1") || lower.contains("localhost") || lower.contains("0.0.0.0") || lower.contains("192.168.") || lower.contains("10.0.2.2") { return true }
         return false
+    }
+    /// 把本机猫源的弹幕地址（如 http://127.0.0.1:端口/danmusearch）归一成本机服务根地址。
+    private static func catBuiltinOrigin(_ target: String) -> String? {
+        guard let comps = URLComponents(string: target), let scheme = comps.scheme, let host = comps.host,
+              ["127.0.0.1", "localhost", "::1"].contains(host.lowercased()) else { return nil }
+        let path = comps.path.lowercased()
+        guard path.contains("danmu") || path.isEmpty || path == "/" else { return nil }
+        var origin = "\(scheme)://\(host)"
+        if let port = comps.port { origin += ":\(port)" }
+        return origin
     }
     /// 越完善分越高：远程地址 > 本机壳子；同时带剧名和集数占位符的模板最完整。
     static func catEntryScore(name: String, url: String) -> Int {
@@ -460,11 +496,35 @@ enum OnlineContent {
             }
             return items
         }
+        // 本机猫源自带的 /danmusearch 接口：直接走它的 /danmu/auto?name=剧名&episode=集数（返回标准 XML 弹幕），
+        // 失败再用根地址的 /api/v2 代理兜底。旧逻辑会拼成 /danmusearch/api/v2/... 导致 404。
+        if let origin = catBuiltinOrigin(target) {
+            var comps = URLComponents(string: origin + "/danmu/auto")
+            comps?.queryItems = [
+                URLQueryItem(name: "name", value: show.title.baseTitle),
+                URLQueryItem(name: "episode", value: "\(episode)")
+            ]
+            if let autoURL = comps?.url {
+                do {
+                    let data = try await rawData(autoURL, timeout: 60)
+                    let items = parseDanmakuPayload(data)
+                    if !items.isEmpty { return items }
+                } catch {
+                    // 继续尝试下面的兼容代理
+                }
+            }
+            if let items = try? await customDanmaku(show: show, episode: episode, base: origin), !items.isEmpty {
+                return items
+            }
+            throw NSError(domain: "QingheOnline", code: -53, userInfo: [NSLocalizedDescriptionKey: "\(entry.name)：猫源内置弹幕没有匹配到《\(show.title.baseTitle)》第\(episode)集"])
+        }
         // 没有占位符的地址当作弹弹Play 兼容服务根地址（danmu_api / misaka / LogVar 等），按剧名+集数匹配。
         return try await customDanmaku(show: show, episode: episode, base: target)
     }
-    private static func rawData(_ url: URL) async throws -> Data {
-        let (data, resp) = try await session.data(for: request(url))
+    private static func rawData(_ url: URL, timeout: TimeInterval? = nil) async throws -> Data {
+        var req = request(url)
+        if let timeout { req.timeoutInterval = timeout }
+        let (data, resp) = try await session.data(for: req)
         if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             throw NSError(domain: "QingheOnline", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode)"])
         }

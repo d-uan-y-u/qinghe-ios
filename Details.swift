@@ -79,6 +79,7 @@ private func episodeRanges(_ episodes: [Episode], unit: Int = 20) -> [EpisodeRan
 }
 
 struct Details: View {
+    @Environment(\.colorScheme) private var colorScheme
     let seed: Series
     let hits: [Hit]
     let resume: Int?
@@ -293,7 +294,14 @@ struct Details: View {
             Artwork(url: show.poster ?? show.backdrop, fallback: show.backdrop)
                 .frame(width: width, height: height)
                 .clipped()
-            LinearGradient(stops: [
+            LinearGradient(stops: colorScheme == .light ? [
+                .init(color: .black.opacity(0.26), location: 0),
+                .init(color: .clear, location: 0.22),
+                .init(color: .black.opacity(0.12), location: 0.46),
+                .init(color: .wine.opacity(0.90), location: 0.64),
+                .init(color: .wine, location: 0.82),
+                .init(color: .wine, location: 1)
+            ] : [
                 .init(color: .black.opacity(0.30), location: 0),
                 .init(color: .clear, location: 0.24),
                 .init(color: .black.opacity(0.22), location: 0.54),
@@ -317,6 +325,7 @@ struct Details: View {
                         }
                         .padding(.horizontal, 16).frame(height: 50)
                         .frame(maxWidth: .infinity)
+                        .foregroundStyle(.white)
                         .background(Color.rose.opacity(0.88), in: Capsule())
                         .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.8))
                     }.buttonStyle(Press()).disabled(lines.isEmpty).opacity(lines.isEmpty ? 0.5 : 1).frame(maxWidth: .infinity)
@@ -342,12 +351,12 @@ struct Details: View {
         let parts = [show.year, show.area ?? "", show.genre].filter { !$0.trimmed.isEmpty }
         return HStack(spacing: 8) {
             if !parts.isEmpty {
-                Text(parts.joined(separator: " · ")).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white.opacity(0.86)).lineLimit(1)
+                Text(parts.joined(separator: " · ")).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.ink.opacity(0.86)).lineLimit(1)
             }
             if let remark = show.remark?.trimmed, !remark.isEmpty {
-                Text(remark).font(.system(size: 12, weight: .bold)).foregroundStyle(.white.opacity(0.92))
+                Text(remark).font(.system(size: 12, weight: .bold)).foregroundStyle(Color.ink.opacity(0.92))
                     .padding(.horizontal, 7).padding(.vertical, 3)
-                    .background(Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 5))
+                    .background(Color.ink.opacity(0.10), in: RoundedRectangle(cornerRadius: 5))
                     .lineLimit(1)
             }
         }.shadow(color: .black.opacity(0.5), radius: 4, y: 1)
@@ -402,14 +411,14 @@ struct Details: View {
                 HStack(spacing: 6) {
                     Text("豆").font(.caption.bold()).padding(.horizontal, 5).padding(.vertical, 3)
                         .background(Color.yellow, in: RoundedRectangle(cornerRadius: 5)).foregroundStyle(.black)
-                    Text(show.douban).font(.system(size: 20, weight: .heavy)).foregroundStyle(.yellow)
+                    Text(show.douban).font(.system(size: 20, weight: .heavy)).foregroundStyle(Color.gold)
                 }
             }
             if !show.rating.isEmpty {
                 HStack(spacing: 6) {
                     Text("TMDB").font(.caption2.bold()).foregroundStyle(.mint).padding(.horizontal, 5).padding(.vertical, 3)
                         .background(Color.teal.opacity(0.32), in: RoundedRectangle(cornerRadius: 5))
-                    Text(show.rating).font(.system(size: 20, weight: .heavy)).foregroundStyle(.white)
+                    Text(show.rating).font(.system(size: 20, weight: .heavy)).foregroundStyle(Color.ink)
                 }
             }
             Spacer(minLength: 0)
@@ -485,7 +494,7 @@ struct Details: View {
         }
     }
     private func externalLabel(_ title: String, _ symbol: String) -> some View {
-        Label(title, systemImage: symbol).font(.footnote.bold()).foregroundStyle(.white)
+        Label(title, systemImage: symbol).font(.footnote.bold()).foregroundStyle(Color.ink)
             .padding(.horizontal, 12).frame(height: 38).panel(14)
     }
 
@@ -967,11 +976,11 @@ struct SourcePickerSheet: View {
                                 VStack(alignment: .leading, spacing: 5) {
                                     HStack(spacing: 6) {
                                         Image(systemName: selected ? "checkmark.circle.fill" : "square.stack.3d.up.fill")
-                                            .font(.system(size: 12, weight: .bold)).foregroundStyle(selected ? Color.rose : .white.opacity(0.7))
+                                            .font(.system(size: 12, weight: .bold)).foregroundStyle(selected ? Color.rose : Color.ink.opacity(0.64))
                                         Text(group.site.name).font(.system(size: 14, weight: .bold)).lineLimit(1)
                                         Spacer(minLength: 0)
                                     }
-                                    Text("\(count) 集 · \(group.lines.count) 条线路").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.66))
+                                    Text("\(count) 集 · \(group.lines.count) 条线路").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.ink.opacity(0.62))
                                 }
                                 .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                                 .panel(14, selected: selected)
@@ -980,7 +989,7 @@ struct SourcePickerSheet: View {
                     }
                 }
                 if let group = currentGroup {
-                    Divider().overlay(Color.white.opacity(0.08))
+                    Divider().overlay(Color.hairline)
                     stepTitle("② 选择网盘", "\(group.site.name) · 共 \(episodes(group.lines)) 集")
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 10)], spacing: 10) {
                         ForEach(drives) { bucket in
@@ -995,7 +1004,7 @@ struct SourcePickerSheet: View {
                                         Spacer(minLength: 0)
                                         if selected { Image(systemName: "checkmark.circle.fill").font(.system(size: 12, weight: .bold)).foregroundStyle(Color.rose) }
                                     }
-                                    Text("\(bucket.episodes) 集 · \(bucket.lines.count) 条").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.64))
+                                    Text("\(bucket.episodes) 集 · \(bucket.lines.count) 条").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.ink.opacity(0.62))
                                 }
                                 .padding(11).frame(maxWidth: .infinity, alignment: .leading)
                                 .panel(13, selected: selected)
@@ -1003,7 +1012,7 @@ struct SourcePickerSheet: View {
                         }
                     }
                     if !drive.isEmpty {
-                        Divider().overlay(Color.white.opacity(0.08))
+                        Divider().overlay(Color.hairline)
                         stepTitle("③ 选择线路类型", "\(drive) · \(kinds.reduce(0) { $0 + $1.episodes }) 集")
                         VStack(spacing: 8) {
                             ForEach(kinds) { bucket in
@@ -1015,14 +1024,14 @@ struct SourcePickerSheet: View {
                                 } label: {
                                     HStack(spacing: 10) {
                                         Image(systemName: kindSymbol(bucket.id)).font(.system(size: 14, weight: .bold)).frame(width: 28)
-                                            .foregroundStyle(selected ? Color.rose : .white.opacity(0.85))
+                                            .foregroundStyle(selected ? Color.rose : Color.ink.opacity(0.82))
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(bucket.id).font(.system(size: 15, weight: .bold))
-                                            Text("\(line.flag.isEmpty ? line.drive : line.flag)\(line.quality.isEmpty ? "" : " · \(line.quality)")").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                                            Text("\(line.flag.isEmpty ? line.drive : line.flag)\(line.quality.isEmpty ? "" : " · \(line.quality)")").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.ink.opacity(0.6)).lineLimit(1)
                                         }
                                         Spacer(minLength: 6)
-                                        Text("\(bucket.episodes) 集").font(.system(size: 12, weight: .bold)).foregroundStyle(.white.opacity(0.72))
-                                        Image(systemName: selected ? "checkmark.circle.fill" : "chevron.right").font(.system(size: 12, weight: .bold)).foregroundStyle(selected ? Color.rose : .white.opacity(0.45))
+                                        Text("\(bucket.episodes) 集").font(.system(size: 12, weight: .bold)).foregroundStyle(Color.ink.opacity(0.72))
+                                        Image(systemName: selected ? "checkmark.circle.fill" : "chevron.right").font(.system(size: 12, weight: .bold)).foregroundStyle(selected ? Color.rose : Color.ink.opacity(0.42))
                                     }
                                     .padding(.horizontal, 14).frame(height: 54)
                                     .panel(14, selected: selected)
@@ -1035,7 +1044,7 @@ struct SourcePickerSheet: View {
                     .font(.caption2).foregroundStyle(.secondary).lineSpacing(2).padding(.top, 2)
             }.padding(.horizontal, 20).padding(.top, 22).padding(.bottom, 36)
         }
-        .background(LinearGradient(colors: [.wine, Color(white: 0.05)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
+        .background(LinearGradient(colors: [.wine, Color.canvasDeep], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
         .onAppear {
             if siteID.isEmpty { siteID = currentSite.isEmpty ? (groups.first?.site.id ?? "") : currentSite }
             if drive.isEmpty, let line = groups.flatMap({ $0.lines }).first(where: { $0.id == currentLine }) {
@@ -1110,7 +1119,7 @@ private struct TMDBMatchSheet: View {
                     }.disabled(busy).buttonStyle(Press())
                 }
                 .padding(.horizontal, 12).frame(height: 46)
-                .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .background(Color.fieldFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 if busy { HStack(spacing: 8) { ProgressView().controlSize(.small); Text("正在搜索 TMDB…").font(.footnote).foregroundStyle(.secondary) } }
                 if !error.isEmpty { Text(error).font(.footnote).foregroundStyle(Color.orange) }
                 if results.isEmpty && searched && !busy && error.isEmpty {
@@ -1125,8 +1134,8 @@ private struct TMDBMatchSheet: View {
                                 Color.clear.aspectRatio(2.0 / 3.0, contentMode: .fit)
                                     .overlay(Artwork(url: item.poster ?? item.backdrop))
                                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(.white.opacity(0.1)))
-                                Text(item.title).font(.system(size: 13, weight: .bold)).foregroundStyle(.white).lineLimit(2).multilineTextAlignment(.leading)
+                                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.ink.opacity(0.08)))
+                                Text(item.title).font(.system(size: 13, weight: .bold)).foregroundStyle(Color.ink).lineLimit(2).multilineTextAlignment(.leading)
                                 HStack(spacing: 4) {
                                     Text(item.year.isEmpty ? "—" : item.year)
                                     Text((item.kind ?? "tv") == "movie" ? "电影" : "剧集")
@@ -1136,9 +1145,9 @@ private struct TMDBMatchSheet: View {
                         }.buttonStyle(Press())
                     }
                 }
-                Divider().overlay(Color.white.opacity(0.08))
+                Divider().overlay(Color.hairline)
                 VStack(alignment: .leading, spacing: 7) {
-                    Text("也可以直接填 TMDB 数字 ID").font(.caption.bold()).foregroundStyle(.white.opacity(0.72))
+                    Text("也可以直接填 TMDB 数字 ID").font(.caption.bold()).foregroundStyle(Color.ink.opacity(0.68))
                     HStack(spacing: 8) {
                         TextField("例如 354912", text: $manualID).keyboardType(.numberPad)
                             .padding(.horizontal, 12).frame(height: 40).panel(12)
@@ -1155,7 +1164,7 @@ private struct TMDBMatchSheet: View {
                 Text("提交后会重新拉取 TMDB 剧名 LOGO、海报、简介、演职员与逐集剧照。").font(.caption2).foregroundStyle(.secondary)
             }.padding(.horizontal, 20).padding(.top, 24).padding(.bottom, 40)
         }
-        .background(LinearGradient(colors: [.wine, Color(white: 0.05)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
+        .background(LinearGradient(colors: [.wine, Color.canvasDeep], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
         .onAppear { if query.isEmpty { query = initial } }
         .task { if results.isEmpty, !query.trimmed.isEmpty { await search() } }
     }

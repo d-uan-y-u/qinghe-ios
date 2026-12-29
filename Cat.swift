@@ -111,7 +111,19 @@ enum CatBundlePatcher {
         var generation: Int?
         var port: Int?
     }
-    var api: CatAPI? { port.map { CatAPI(port: $0, danmaku: danmaku) } }
+    var api: CatAPI? {
+        guard let port else { return nil }
+        let origin = "http://127.0.0.1:\(port)"
+        // 猫源配置里有些弹幕地址是相对路径（如 /danmusearch），补全成本机端口地址后再交给播放器。
+        let list = danmaku.map { item -> CatDanmaku in
+            var copy = item
+            let value = copy.url.trimmed
+            if value.hasPrefix("//") { copy.url = "http:" + value }
+            else if value.hasPrefix("/") { copy.url = origin + value }
+            return copy
+        }
+        return CatAPI(port: port, danmaku: list)
+    }
     /// 猫源自带配置中心网页的完整地址（例如 http://127.0.0.1:端口/website）。
     var configCenterURL: URL? {
         guard let port, !configPage.isEmpty, let url = URL(string: "http://127.0.0.1:\(port)\(configPage)") else { return nil }
@@ -198,7 +210,7 @@ enum CatBundlePatcher {
         status = "正在启动本机猫源…"
         let file = root.appendingPathComponent("status-\(UUID().uuidString).json")
         QHStart(script.path, root.path, file.path)
-        for _ in 0..<260 {
+        for _ in 0..<400 {
             try await Task.sleep(for: .milliseconds(200))
             guard let bytes = try? Data(contentsOf: file), let reply = try? JSONDecoder().decode(Handshake.self, from: bytes) else { continue }
             try? fm.removeItem(at: startupMarker)
@@ -281,7 +293,8 @@ enum CatBundlePatcher {
         do {
             let (_, response) = try await URLSession.shared.data(for: request)
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-            return (200...299).contains(code)
+            // 只要能收到 HTTP 响应就说明本机猫源服务还活着：/config 偶发 4xx/5xx 不该被误判成“断连”然后被重启。
+            return code > 0
         } catch { return false }
     }
     private func watchTick() async {
@@ -295,7 +308,7 @@ enum CatBundlePatcher {
             return
         }
         watchFailures += 1
-        if watchFailures >= 4 {
+        if watchFailures >= 5 {
             health = "猫源服务暂未响应，正在自动恢复…"
             await recoverCatRuntime()
         }
@@ -313,7 +326,7 @@ enum CatBundlePatcher {
         health = "猫源服务暂未响应，正在自动恢复…"
         try? fm.removeItem(at: restartResultURL)
         try? Data("\(Date().timeIntervalSince1970)".utf8).write(to: restartRequestURL, options: .atomic)
-        let deadline = Date().addingTimeInterval(14)
+        let deadline = Date().addingTimeInterval(25)
         while Date() < deadline {
             if Task.isCancelled { return }
             try? await Task.sleep(for: .milliseconds(300))
@@ -324,7 +337,7 @@ enum CatBundlePatcher {
                     if let g = result.generation { generation = g }
                     try? fm.removeItem(at: restartRequestURL)
                     // 等新端口真正可响应再清掉提示。
-                    for _ in 0..<12 {
+                    for _ in 0..<40 {
                         if await probeHealth() {
                             watchFailures = 0
                             health = ""
@@ -343,6 +356,9 @@ enum CatBundlePatcher {
             if let data = try? Data(contentsOf: liveURL), let live = try? JSONDecoder().decode(LiveState.self, from: data),
                let g = live.generation, g != oldGeneration, let value = live.port, let list = live.sites, !list.isEmpty {
                 apply(sites: list, port: value)
+                if let d = live.danmaku { danmaku = d }
+                if let page = live.configPage { configPage = page }
+                if let cs = live.configSites { configSites = cs }
                 generation = g
                 if value != oldPort { try? fm.removeItem(at: restartRequestURL) }
                 if await probeHealth() {
@@ -365,7 +381,7 @@ enum CatBundlePatcher {
         let oldPort = port
         status = "正在热更新猫源…"
         try Data("\(Date().timeIntervalSince1970)".utf8).write(to: reloadRequestURL, options: .atomic)
-        let deadline = Date().addingTimeInterval(50)
+        let deadline = Date().addingTimeInterval(85)
         while Date() < deadline {
             try await Task.sleep(for: .milliseconds(300))
             if let data = try? Data(contentsOf: reloadResultURL), let result = try? JSONDecoder().decode(ReloadResult.self, from: data) {
@@ -542,7 +558,7 @@ enum CatBundlePatcher {
                 startWatch()
             }
         } catch {
-            status = "切换猫源失败：\\(error.localizedDescription)"
+            status = "切换猫源失败：\(error.localizedDescription)"
         }
     }
     /// 配置中心网页里保存的凭据/配置落在 current 工作目录；同步回当前猫源缓存，
@@ -638,23 +654,40 @@ struct CatAPI {
     var base: String { "http://127.0.0.1:\(port)" }
     private func post(_ site: Site, _ action: String, _ params: JSON) async throws -> JSON {
         guard site.api.hasPrefix("/"), let url = URL(string: base + site.api + "/" + action) else { throw Problem("无效站点") }
-        var request = URLRequest(url: url, timeoutInterval: action == "play" ? 30 : (action == "detail" ? 20 : 15))
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(HTTP.userAgent, forHTTPHeaderField: "User-Agent")
-        request.httpBody = try JSONSerialization.data(withJSONObject: params)
-        let (data, response) = try await URLSession.shared.data(for: request)
-        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-        let object = (try? JSONSerialization.jsonObject(with: data)) as? JSON
-        guard (200...299).contains(code) else {
-            let detail = object?.text("message") ?? object?.text("msg") ?? object?.text("error") ?? ""
-            let clean = detail.replacingOccurrences(of: "失败，请稍后重试", with: "").trimmed
-            if !clean.isEmpty { throw Problem(clean) }
-            if code == 401 || code == 403 { throw Problem("网盘登录状态失效，请重新配置 Cookie。") }
-            throw Problem("站点返回 HTTP \(code)，请稍后重试或换源。")
+        let timeout: TimeInterval = action == "play" ? 40 : (action == "detail" ? 30 : 35)
+        let body = try JSONSerialization.data(withJSONObject: params)
+        var attempt = 0
+        while true {
+            var request = URLRequest(url: url, timeoutInterval: timeout)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue(HTTP.userAgent, forHTTPHeaderField: "User-Agent")
+            request.httpBody = body
+            do {
+                let (data, response) = try await URLSession.shared.data(for: request)
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                let object = (try? JSONSerialization.jsonObject(with: data)) as? JSON
+                guard (200...299).contains(code) else {
+                    let detail = object?.text("message") ?? object?.text("msg") ?? object?.text("error") ?? ""
+                    let clean = detail.replacingOccurrences(of: "失败，请稍后重试", with: "").trimmed
+                    if !clean.isEmpty { throw Problem(clean) }
+                    if code == 401 || code == 403 { throw Problem("网盘登录状态失效，请重新配置 Cookie。") }
+                    throw Problem("站点返回 HTTP \(code)，请稍后重试或换源。")
+                }
+                guard let result = object else { throw Problem("站点没有返回有效数据") }
+                return result
+            } catch let error as URLError {
+                // 空闲后 URLSession 可能复用了 Node 已关闭的长连接，POST 不会自动重试；这里立刻重发一次。
+                if attempt == 0, [.networkConnectionLost, .cannotConnectToHost].contains(error.code) {
+                    attempt += 1
+                    try? await Task.sleep(for: .milliseconds(200))
+                    continue
+                }
+                if error.code == .timedOut { throw Problem("猫源响应超时，请稍后重试或换一个站点。") }
+                if [.networkConnectionLost, .cannotConnectToHost].contains(error.code) { throw Problem("猫源连接中断，请再点一次重试。") }
+                throw error
+            }
         }
-        guard let result = object else { throw Problem("站点没有返回有效数据") }
-        return result
     }
     private func hit(_ row: JSON, site: Site) -> Hit? {
         let title = row.text("vod_name"), key = row.text("vod_id")

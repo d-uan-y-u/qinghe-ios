@@ -25,7 +25,7 @@ jobs:
         run: |
           set -euo pipefail
           BIN="NodeMobile.xcframework/ios-arm64/NodeMobile.framework/NodeMobile"
-          if [ ! -f "$BIN" ] && [ -f "$BIN.gz" ]; then gunzip -c "$BIN.gz" > "$BIN"; chmod +x "$BIN"; fi
+          if [ ! -f "$BIN" ] && [ -f "$BIN.gz" ]; then gunzip -c "$BIN.gz" > "$BIN"; chmod +x "$BIN"; rm -f "$BIN.gz"; fi
           test -f "$BIN"
 
       - name: Build unsigned app
@@ -44,12 +44,12 @@ jobs:
           test -x "$APP/Qinghe"
           rm -rf Payload && mkdir Payload
           cp -R "$APP" Payload/
-          zip -qry Qinghe-1.1.0-build17-unsigned.ipa Payload
-          ls -l Qinghe-1.1.0-build17-unsigned.ipa
+          zip -qry Qinghe-1.1.0-build18-unsigned.ipa Payload
+          ls -l Qinghe-1.1.0-build18-unsigned.ipa
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: Qinghe-1.1.0-build17-unsigned-ipa
-          path: Qinghe-1.1.0-build17-unsigned.ipa
+          name: Qinghe-1.1.0-build18-unsigned-ipa
+          path: Qinghe-1.1.0-build18-unsigned.ipa
 

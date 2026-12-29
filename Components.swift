@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// 全 App 主题色：玫瑰红 / 青碧蓝 / 紫罗兰 / 琥珀金 / 森野绿 / 珊瑚橙。
 final class ThemeStore {
@@ -29,9 +30,66 @@ final class ThemeStore {
     }
     static var current: Theme { themes.first { $0.id == currentName } ?? themes[0] }
 }
+/// 界面外观：跟随系统 / 白色 / 深色。默认保留原来的深色，用户可在设置里随时切换。
+enum AppAppearance: String, CaseIterable, Identifiable {
+    case system, light, dark
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .system: return "跟随系统"
+        case .light: return "白色"
+        case .dark: return "深色"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .system: return "circle.lefthalf.filled"
+        case .light: return "sun.max.fill"
+        case .dark: return "moon.stars.fill"
+        }
+    }
+    var scheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}
+
 extension Color {
-    static var rose: Color { ThemeStore.current.accent }
-    static var wine: Color { ThemeStore.current.wine }
+    /// 根据系统亮/暗模式自动切换的语义色，供白色界面与深色界面共用一套组件。
+    private static func adaptive(_ light: UIColor, _ dark: UIColor) -> Color {
+        Color(uiColor: UIColor { traits in traits.userInterfaceStyle == .dark ? dark : light })
+    }
+    static var rose: Color {
+        Color(uiColor: UIColor { traits in
+            let base = UIColor(ThemeStore.current.accent)
+            guard traits.userInterfaceStyle == .light else { return base }
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 1
+            guard base.getRed(&r, green: &g, blue: &b, alpha: &a) else { return base }
+            return UIColor(red: r * 0.82, green: g * 0.82, blue: b * 0.82, alpha: 1)
+        })
+    }
+    /// 页面底色：深色模式是主题深酒红，白色模式是带一点主题色调的暖白纸面。
+    static var wine: Color {
+        Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark ? UIColor(ThemeStore.current.wine) : UIColor(red: 0.972, green: 0.962, blue: 0.972, alpha: 1)
+        })
+    }
+    /// 页面最底部过渡色（原来的 Color(white: 0.04~0.08)）。
+    static var canvas: Color { adaptive(UIColor(red: 0.972, green: 0.962, blue: 0.972, alpha: 1), UIColor(white: 0.04, alpha: 1)) }
+    static var canvasDeep: Color { adaptive(UIColor(red: 0.925, green: 0.912, blue: 0.93, alpha: 1), UIColor(white: 0.055, alpha: 1)) }
+    /// 普通页面上的主文字（原来的 .white → 白色模式自动变深色）。
+    static var ink: Color { adaptive(UIColor(red: 0.10, green: 0.09, blue: 0.11, alpha: 1), .white) }
+    static var glassBase: Color { adaptive(UIColor.white.withAlphaComponent(0.74), UIColor.black.withAlphaComponent(0.34)) }
+    static var glassBaseStrong: Color { adaptive(UIColor.white.withAlphaComponent(0.9), UIColor.black.withAlphaComponent(0.28)) }
+    static var glassTop: Color { adaptive(UIColor.white.withAlphaComponent(0.55), UIColor.white.withAlphaComponent(0.13)) }
+    static var glassBottom: Color { adaptive(UIColor.white.withAlphaComponent(0.28), UIColor.white.withAlphaComponent(0.05)) }
+    static var glassStroke: Color { adaptive(UIColor.black.withAlphaComponent(0.08), UIColor.white.withAlphaComponent(0.14)) }
+    static var hairline: Color { adaptive(UIColor.black.withAlphaComponent(0.08), UIColor.white.withAlphaComponent(0.08)) }
+    static var fieldFill: Color { adaptive(UIColor.black.withAlphaComponent(0.05), UIColor.white.withAlphaComponent(0.07)) }
+    static var gold: Color { adaptive(UIColor(red: 0.78, green: 0.52, blue: 0.02, alpha: 1), UIColor(red: 1.0, green: 0.84, blue: 0.12, alpha: 1)) }
 }
 
 /// 轻量半透明样式：不使用毛玻璃 / 原生 Liquid Glass 与悬浮阴影，避免滚动、返回时掉帧。
@@ -42,11 +100,11 @@ struct LiquidGlassModifier<S: InsettableShape>: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .background(shape.fill(Color.black.opacity(selected ? 0.28 : 0.34)))
+            .background(shape.fill(selected ? Color.glassBaseStrong : Color.glassBase))
             .background(shape.fill(selected
                 ? LinearGradient(colors: [Color.rose.opacity(0.38), Color.rose.opacity(0.18)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                : LinearGradient(colors: [Color.white.opacity(0.13), Color.white.opacity(0.05)], startPoint: .topLeading, endPoint: .bottomTrailing)))
-            .overlay(shape.strokeBorder(selected ? Color.rose.opacity(0.72) : Color.white.opacity(0.14), lineWidth: selected ? 1.2 : 0.8))
+                : LinearGradient(colors: [Color.glassTop, Color.glassBottom], startPoint: .topLeading, endPoint: .bottomTrailing)))
+            .overlay(shape.strokeBorder(selected ? Color.rose.opacity(0.72) : Color.glassStroke, lineWidth: selected ? 1.2 : 0.8))
     }
 }
 
@@ -73,9 +131,9 @@ struct Press: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .contentShape(Rectangle())
-            .scaleEffect(configuration.isPressed ? 0.96 : 1)
-            .opacity(configuration.isPressed ? 0.82 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed ? 0.955 : 1)
+            .opacity(configuration.isPressed ? 0.84 : 1)
+            .animation(configuration.isPressed ? .easeOut(duration: 0.12) : .spring(response: 0.34, dampingFraction: 0.7), value: configuration.isPressed)
     }
 }
 struct RoundAction: View {
@@ -85,7 +143,7 @@ struct RoundAction: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 19, weight: .medium))
-                .foregroundStyle(selected ? Color.rose : .white)
+                .foregroundStyle(selected ? Color.rose : Color.ink)
                 .frame(width: 42, height: 42).glassCircle(selected: selected)
         }.buttonStyle(Press()).accessibilityLabel(title)
     }
@@ -101,7 +159,7 @@ struct CapsuleAction: View {
                 Image(systemName: symbol).font(.system(size: 14, weight: .bold))
                 Text(title).font(.system(size: 13, weight: .bold)).lineLimit(1)
             }
-            .foregroundStyle(selected ? Color.rose : .white)
+            .foregroundStyle(selected ? Color.rose : Color.ink)
             .padding(.horizontal, 12).frame(height: 36)
             .glassCapsule(selected: selected)
         }.buttonStyle(Press()).accessibilityLabel(title)
@@ -157,7 +215,7 @@ struct EpisodeCard: View {
                 }.clipShape(RoundedRectangle(cornerRadius: 15))
             VStack(alignment: .leading, spacing: 5) {
                 Text(episode.label).font(.system(size: 15, weight: .semibold)).lineLimit(1)
-                    .foregroundStyle(selected ? Color.rose : .white)
+                    .foregroundStyle(selected ? Color.rose : Color.ink)
                 if resume {
                     Text(episode.overview.isEmpty ? (show.synopsis.isEmpty ? "已看 \(Int(fraction * 100))%" : show.synopsis) : episode.overview)
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1, reservesSpace: true)
@@ -194,7 +252,7 @@ struct RecentTile: View {
             }
             Text(watch.show.displayName)
                 .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.ink)
                 .lineLimit(1)
             Text(watch.episode.label)
                 .font(.system(size: 11, weight: .semibold))
@@ -235,7 +293,7 @@ struct RecentWideTile: View {
             }
             Text(watch.show.displayName)
                 .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.ink)
                 .lineLimit(1)
             HStack(spacing: 6) {
                 Text(watch.episode.label)
@@ -530,7 +588,7 @@ struct CastRail: View {
 
 struct InfoChip: View {
     let text: String
-    var tint: Color = Color.white.opacity(0.1)
+    var tint: Color = Color.ink.opacity(0.08)
     var body: some View {
         Text(text).font(.system(size: 11, weight: .semibold)).lineLimit(1)
             .padding(.horizontal, 9).padding(.vertical, 5).background(tint, in: Capsule())
@@ -594,7 +652,7 @@ struct TextChipRow: View {
                 ForEach(items) { item in
                     Button { action(item.id) } label: {
                         Text(item.title).font(.footnote.bold()).lineLimit(1)
-                            .foregroundStyle(item.id == selectedID ? Color.white : Color.white.opacity(0.78))
+                            .foregroundStyle(item.id == selectedID ? Color.ink : Color.ink.opacity(0.72))
                             .padding(.horizontal, 12).frame(height: 34)
                             .panel(12, selected: item.id == selectedID)
                     }.buttonStyle(Press())
@@ -615,7 +673,7 @@ struct CategoryChips: View {
                 ForEach(categories) { category in
                     Button { action(category) } label: {
                         Text(category.title).font(.footnote.bold()).lineLimit(1)
-                            .foregroundStyle(category.id == selectedID ? Color.white : Color.white.opacity(0.78))
+                            .foregroundStyle(category.id == selectedID ? Color.ink : Color.ink.opacity(0.72))
                             .padding(.horizontal, 12).frame(height: 34)
                             .panel(12, selected: category.id == selectedID)
                     }.buttonStyle(Press())
@@ -637,10 +695,10 @@ struct FlexPoster: View {
                 .aspectRatio(2.0 / 3.0, contentMode: .fit)
                 .overlay(Artwork(url: show.poster ?? show.backdrop))
                 .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).stroke(.white.opacity(0.08), lineWidth: 0.6))
+                .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).stroke(Color.ink.opacity(0.08), lineWidth: 0.6))
             Text(show.title)
                 .font(.system(size: titleSize, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.ink)
                 .lineLimit(cardSize == "小" ? 1 : 2)
                 .multilineTextAlignment(.leading)
             if cardSize != "小" {
@@ -670,7 +728,7 @@ struct GridLayoutControls: View {
             ForEach([3, 4], id: \.self) { count in
                 Button { perRow = count } label: {
                     Text("\(count) 个").font(.caption.bold())
-                        .foregroundStyle(perRow == count ? .white : .white.opacity(0.76))
+                        .foregroundStyle(perRow == count ? Color.ink : Color.ink.opacity(0.68))
                         .padding(.horizontal, 10).frame(height: 30)
                         .panel(10, selected: perRow == count)
                 }.buttonStyle(Press())
@@ -680,7 +738,7 @@ struct GridLayoutControls: View {
             ForEach(["大", "中", "小"], id: \.self) { size in
                 Button { cardSize = size } label: {
                     Text(size).font(.caption.bold())
-                        .foregroundStyle(cardSize == size ? .white : .white.opacity(0.76))
+                        .foregroundStyle(cardSize == size ? Color.ink : Color.ink.opacity(0.68))
                         .frame(width: 32, height: 30)
                         .panel(10, selected: cardSize == size)
                 }.buttonStyle(Press())
@@ -717,7 +775,7 @@ struct FilterMenuChip: View {
                     .font(.footnote.bold()).lineLimit(1)
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).opacity(0.65)
             }
-            .foregroundStyle(.white.opacity(value == "全部" || value == "recommend" ? 0.8 : 1))
+            .foregroundStyle(Color.ink.opacity(value == "全部" || value == "recommend" ? 0.64 : 0.9))
             .padding(.horizontal, 11).frame(height: 34)
             .panel(12, selected: value != "全部" && value != "recommend")
         }.buttonStyle(Press())
@@ -751,7 +809,7 @@ struct CategoryPickerSheet: View {
                                 Text(group.title).font(.headline)
                                 Text(group.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 Spacer()
-                                Text("\(group.categories.count) 项").font(.caption2).foregroundStyle(.white.opacity(0.42))
+                                Text("\(group.categories.count) 项").font(.caption2).foregroundStyle(Color.ink.opacity(0.42))
                             }
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 82), spacing: 8)], spacing: 8) {
                                 ForEach(group.categories) { category in
@@ -761,7 +819,7 @@ struct CategoryPickerSheet: View {
                                     } label: {
                                         Text(category.title).font(.system(size: 14, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.76)
                                             .frame(maxWidth: .infinity).frame(height: 40)
-                                            .foregroundStyle(category.id == selectedID ? Color.white : Color.white.opacity(0.82))
+                                            .foregroundStyle(category.id == selectedID ? Color.ink : Color.ink.opacity(0.72))
                                             .panel(12, selected: category.id == selectedID)
                                     }.buttonStyle(Press())
                                 }
@@ -771,6 +829,6 @@ struct CategoryPickerSheet: View {
                 }.padding(.horizontal, 20).padding(.bottom, 36)
             }
         }
-        .background(LinearGradient(colors: [.wine, Color(white: 0.055)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
+        .background(LinearGradient(colors: [.wine, Color.canvasDeep], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
     }
 }

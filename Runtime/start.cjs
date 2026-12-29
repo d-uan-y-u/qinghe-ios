@@ -15,11 +15,12 @@ const logFile = path.join(root, 'cat-runtime.log');
 function log(...args) {
   try { fs.appendFileSync(logFile, new Date().toISOString() + ' ' + args.map(String).join(' ') + '\n'); } catch {}
 }
-// —— 防猫源把 V8 撑爆：个别猫源会在定时器 / 异步回调里对超大对象做 JSON.stringify，
+// —— 防猫源把 V8 撑爆：个别猫源会在错误日志 / 定时器里对超大对象或循环错误对象做 JSON.stringify，
 // iOS 上的 V8（--jitless）内存不够时不是抛异常，而是直接 FatalProcessOutOfMemory -> abort() 杀掉整个 App。
-// 在加载猫源脚本之前先给 JSON.stringify 加一道体积预检：节点数 / 深度 / 单字段超阈值时抛普通 JS 异常（可被 try/catch 或 uncaughtException 接住）。
+// 预检到异常大对象时不再抛错（抛错会把猫源自己的弹幕、接口请求变成 500），而是返回一段很短的
+// JSON 摘要代替完整序列化：日志/错误上报照常进行，响应数据正常返回，内存也不会被撑爆。
 const nativeJSONStringify = JSON.stringify;
-const JSON_GUARD = { maxNodes: 800000, maxDepth: 120, maxString: 16 * 1024 * 1024 };
+const JSON_GUARD = { maxNodes: 300000, maxDepth: 120, maxString: 16 * 1024 * 1024 };
 function jsonTooLargeReason(value) {
   if (value === null || typeof value !== 'object') {
     return (typeof value === 'string' && value.length > JSON_GUARD.maxString) ? '字符串过长' : '';
@@ -47,10 +48,11 @@ function jsonTooLargeReason(value) {
         else if (++nodes > JSON_GUARD.maxNodes) return '节点过多';
       }
     } else {
-      const keys = Object.keys(current);
-      if (keys.length > JSON_GUARD.maxNodes) return '字段过多';
-      for (let i = 0; i < keys.length; i++) {
-        const item = current[keys[i]];
+      let fields = 0;
+      for (const key in current) {
+        if (!Object.prototype.hasOwnProperty.call(current, key)) continue;
+        if (++fields > JSON_GUARD.maxNodes) return '字段过多';
+        const item = current[key];
         if (item !== null && typeof item === 'object') stack.push(item, depth + 1);
         else if (typeof item === 'string' && item.length > JSON_GUARD.maxString) return '字符串过长';
         else if (++nodes > JSON_GUARD.maxNodes) return '节点过多';
@@ -59,13 +61,38 @@ function jsonTooLargeReason(value) {
   }
   return '';
 }
+function jsonGuardPreview(value, reason) {
+  try {
+    if (Array.isArray(value)) {
+      return nativeJSONStringify({
+        qingheGuard: reason,
+        arrayLength: value.length,
+        preview: value.slice(0, 2).map(item => {
+          if (item === null || typeof item !== 'object') return typeof item === 'string' ? item.slice(0, 80) : item;
+          if (Array.isArray(item)) return '[Array ' + item.length + ']';
+          return Object.keys(item).slice(0, 8);
+        })
+      });
+    }
+    if (value && typeof value === 'object') {
+      return nativeJSONStringify({ qingheGuard: reason, keys: Object.keys(value).slice(0, 12) });
+    }
+    if (typeof value === 'string') return nativeJSONStringify({ qingheGuard: reason, text: value.slice(0, 200) });
+    return '"[qinghe-guard]"';
+  } catch (_) {
+    return '"[qinghe-guard]"';
+  }
+}
+let lastGuardLogAt = 0;
 JSON.stringify = function guardedJSONStringify(value, replacer, space) {
   const reason = jsonTooLargeReason(value);
   if (reason) {
-    log('JSON.stringify guard blocked:', reason);
-    const error = new RangeError('猫源返回数据过大（' + reason + '），已拦截以免 App 内存溢出');
-    error.code = 'CAT_JSON_TOO_LARGE';
-    throw error;
+    const now = Date.now();
+    if (now - lastGuardLogAt > 5000) {
+      lastGuardLogAt = now;
+      log('JSON.stringify guard replaced large value:', reason);
+    }
+    return jsonGuardPreview(value, reason);
   }
   return nativeJSONStringify.apply(JSON, arguments);
 };
@@ -115,6 +142,12 @@ let reloading = false;
 let restarting = false;
 globalThis.catServerFactory = handler => {
   const server = http.createServer(handler);
+  // URLSession 会复用空闲的 HTTP/1.1 长连接，而 Node 默认 5 秒就关掉 keep-alive；
+  // 空闲后再发 POST 会撞上已关闭的连接（NSURLErrorNetworkConnectionLost），表现就是猫源用一会儿就“断连”。
+  // 这里把服务端 keep-alive 拉长到 5 分钟，客户端再配一次断线重试，两边都不再误伤。
+  server.keepAliveTimeout = 300000;
+  server.headersTimeout = 305000;
+  server.requestTimeout = 0;
   const current = active;
   current.server = server;
   server.once('listening', () => {
@@ -286,7 +319,7 @@ async function startVersion(dir) {
         try { resolve(JSON.parse(data)); } catch (error) { reject(error); }
       });
     });
-    request.setTimeout(12000, () => request.destroy(new Error('config timeout')));
+    request.setTimeout(30000, () => request.destroy(new Error('config timeout')));
     request.on('error', reject);
   });
   const rawSites = (body.video?.sites || body.sites || []).filter(site => site && typeof site === 'object');

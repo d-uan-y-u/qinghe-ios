@@ -180,11 +180,11 @@ extension LibraryView {
                         } label: {
                             Text("清空历史")
                                 .font(.footnote.bold())
-                                .foregroundStyle(.white.opacity(0.74))
+                                .foregroundStyle(Color.ink.opacity(0.72))
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 42)
-                                .background(.white.opacity(0.07), in: Capsule())
-                                .overlay(Capsule().stroke(.white.opacity(0.1), lineWidth: 1))
+                                .background(Color.fieldFill, in: Capsule())
+                                .overlay(Capsule().stroke(Color.hairline, lineWidth: 1))
                         }.buttonStyle(Press()).padding(.horizontal, 20).padding(.top, 6).padding(.bottom, 18)
                     }
                 } else {
@@ -207,6 +207,30 @@ extension LibraryView {
                     row("play.circle", "播放设置", "AetherEngine · 4K / MKV / 网盘线路", .playback)
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
+                            Text("界面外观").font(.headline)
+                            Spacer()
+                            Text(AppAppearance(rawValue: appearance)?.title ?? "深色").font(.caption.bold()).foregroundStyle(Color.rose)
+                        }
+                        HStack(spacing: 8) {
+                            ForEach(AppAppearance.allCases) { option in
+                                let selected = appearance == option.rawValue
+                                Button {
+                                    withAnimation(.snappy(duration: 0.22)) { appearance = option.rawValue }
+                                } label: {
+                                    VStack(spacing: 6) {
+                                        Image(systemName: option.symbol).font(.system(size: 19, weight: .semibold))
+                                        Text(option.title).font(.system(size: 12, weight: .semibold))
+                                    }.foregroundStyle(selected ? Color.rose : Color.ink.opacity(0.66))
+                                        .frame(maxWidth: .infinity).frame(height: 64)
+                                        .panel(14, selected: selected)
+                                }.buttonStyle(Press())
+                            }
+                        }
+                        Text("白色＝暖白纸面的浅色界面，深色＝原来的暗夜界面；选「跟随系统」会随手机白天/夜间自动切换。全屏播放页固定深色，字幕和控件更清楚。")
+                            .font(.caption2).foregroundStyle(.secondary).lineSpacing(2)
+                    }.padding(16).panel().padding(.top, 4)
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
                             Text("主题色彩").font(.headline)
                             Spacer()
                             Text(themeName).font(.caption.bold()).foregroundStyle(Color.rose)
@@ -220,7 +244,7 @@ extension LibraryView {
                                         Circle()
                                             .fill(LinearGradient(colors: theme.swatch, startPoint: .topLeading, endPoint: .bottomTrailing))
                                             .frame(width: 38, height: 38)
-                                            .overlay(Circle().stroke(.white.opacity(theme.id == themeName ? 0.95 : 0.18), lineWidth: theme.id == themeName ? 2.5 : 1))
+                                            .overlay(Circle().stroke(Color.ink.opacity(theme.id == themeName ? 0.9 : 0.18), lineWidth: theme.id == themeName ? 2.5 : 1))
                                             .overlay(alignment: .bottomTrailing) {
                                                 if theme.id == themeName {
                                                     Image(systemName: "checkmark.circle.fill").font(.system(size: 13, weight: .bold))
@@ -228,7 +252,7 @@ extension LibraryView {
                                                 }
                                             }
                                         Text(theme.id).font(.system(size: 12, weight: .semibold))
-                                            .foregroundStyle(theme.id == themeName ? .white : .secondary)
+                                            .foregroundStyle(theme.id == themeName ? Color.ink : .secondary)
                                     }.frame(maxWidth: .infinity).padding(.vertical, 10)
                                     .panel(14, selected: theme.id == themeName)
                                 }.buttonStyle(Press())
@@ -247,7 +271,7 @@ extension LibraryView {
                     Text("播放失败时不会自动改线路或清晰度，请在播放器里手动切换。")
                         .font(.caption2).foregroundStyle(.secondary)
                     row("link", "打开视频直链", "", .link)
-                    Text("Qinghe映 1.1.0 (9) · 影视资料来自 TMDB 官网、豆瓣及所选站点。This product uses the TMDB API but is not endorsed or certified by TMDB.")
+                    Text("Qinghe映 1.1.0 (18) · 影视资料来自 TMDB 官网、豆瓣及所选站点。This product uses the TMDB API but is not endorsed or certified by TMDB.")
                         .font(.caption).foregroundStyle(.secondary).padding(.vertical, 14)
                 }.padding(.horizontal, 20)
             }
@@ -378,12 +402,13 @@ extension LibraryView {
                 Spacer(minLength: 4)
                 if quarkBusy { ProgressView().controlSize(.small) }
             }
-            Text(quarkStatusLine).font(.caption2).foregroundStyle(.white.opacity(0.66)).lineLimit(2)
+            Text(quarkStatusLine).font(.caption2).foregroundStyle(Color.ink.opacity(0.64)).lineLimit(2)
             HStack(spacing: 8) {
                 Button { Task { await switchQuark(noLogin: true) } } label: {
                     Text(quarkNoLogin ? "免登录已开启 · 重新应用" : "一键开启夸克免登录")
-                        .font(.caption.bold()).padding(.horizontal, 10).frame(height: 32)
-                        .background(quarkNoLogin ? Color.white.opacity(0.12) : Color.rose, in: Capsule())
+                        .font(.caption.bold()).foregroundStyle(quarkNoLogin ? Color.ink : .white)
+                        .padding(.horizontal, 10).frame(height: 32)
+                        .background(quarkNoLogin ? Color.ink.opacity(0.10) : Color.rose, in: Capsule())
                 }.buttonStyle(Press()).disabled(quarkBusy)
                 Button { Task { await refreshQuark() } } label: {
                     Text("检测状态").font(.caption.bold()).padding(.horizontal, 10).frame(height: 32).panel(16)
@@ -471,10 +496,10 @@ extension LibraryView {
                 Spacer(minLength: 4)
                 if configProbeBusy { ProgressView().controlSize(.small) }
                 Text(cat.configPage.isEmpty ? "未检测到" : cat.configPage)
-                    .font(.system(size: 11, design: .monospaced)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                    .font(.system(size: 11, design: .monospaced)).foregroundStyle(Color.ink.opacity(0.6)).lineLimit(1)
             }
             Text("扫码登录或填写网盘 Token / Cookie 都在猫源自带的配置中心网页里完成：猫源会自己识别、保存，并直接用于解析网盘线路（上下游同一套凭据），保存后回播放页重试就能播。")
-                .font(.caption2).foregroundStyle(.white.opacity(0.68)).lineSpacing(2)
+                .font(.caption2).foregroundStyle(Color.ink.opacity(0.66)).lineSpacing(2)
             Button { Task { await openConfigCenter() } } label: {
                 HStack(spacing: 7) {
                     Image(systemName: "safari.fill").font(.system(size: 14, weight: .bold))
@@ -495,7 +520,7 @@ extension LibraryView {
                 Text("当前猫源用配置中心网页登录网盘").font(.footnote.bold())
             }
             Text("这个猫源没有旧版的原生网盘接口（/website/…/qrcode、/cookie 会返回 404），所以不再显示会报错的扫码框。点上面「打开猫源配置中心」，在网页里扫码或粘贴 Token / Cookie，保存后猫源直接把它用于播放。")
-                .font(.caption2).foregroundStyle(.white.opacity(0.66)).lineSpacing(2)
+                .font(.caption2).foregroundStyle(Color.ink.opacity(0.64)).lineSpacing(2)
             Button("打开配置中心网页") { Task { await openConfigCenter() } }
                 .font(.footnote.bold()).foregroundStyle(Color.rose)
         }.padding(12).frame(maxWidth: .infinity, alignment: .leading).panel(16)
@@ -613,9 +638,9 @@ struct ConfigCenterSheet: View {
             }
             SourcePanel(url: url, reloadToken: reloadToken) { msg, _ in message = msg }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(white: 0.08))
+                .background(Color.canvasDeep)
         }
-        .background(LinearGradient(colors: [.wine, Color(white: 0.05)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
+        .background(LinearGradient(colors: [.wine, Color.canvasDeep], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
     }
 }
 
@@ -670,11 +695,11 @@ struct SubscriptionPage: View {
                                     Spacer(minLength: 4)
                                     HStack(spacing: 6) {
                                         Button { renameTarget = source; renameText = source.name } label: {
-                                            Text("改名").font(.caption.bold()).foregroundStyle(.white.opacity(0.78))
+                                            Text("改名").font(.caption.bold()).foregroundStyle(Color.ink.opacity(0.78))
                                                 .padding(.horizontal, 10).frame(height: 28).panel(10)
                                         }.buttonStyle(Press()).disabled(cat.busy)
                                         Button { deleteTarget = source } label: {
-                                            Image(systemName: "trash").font(.caption.bold()).foregroundStyle(.white.opacity(0.78))
+                                            Image(systemName: "trash").font(.caption.bold()).foregroundStyle(Color.ink.opacity(0.78))
                                                 .frame(width: 30, height: 28).panel(10)
                                         }.buttonStyle(Press()).disabled(cat.busy)
                                     }
@@ -684,7 +709,7 @@ struct SubscriptionPage: View {
                                     Label(catSizeText(source.size), systemImage: "internaldrive")
                                     Label(source.md5.isEmpty ? "MD5 —" : "MD5 \(source.md5.prefix(8))…", systemImage: "checkmark.seal")
                                     Label(catDateText(source.updatedAt), systemImage: "clock")
-                                }.font(.caption2).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                                }.font(.caption2).foregroundStyle(Color.ink.opacity(0.6)).lineLimit(1)
                                 HStack(spacing: 8) {
                                     if source.active {
                                         Button { Task { await cat.install(source.address) } } label: {
@@ -972,7 +997,7 @@ struct DiscoverView: View {
                             doubanSort = "recommend"
                         } label: {
                             Text(key == "movie" ? "电影" : "剧集").font(.footnote.bold())
-                                .foregroundStyle(doubanKind == key ? .white : .white.opacity(0.72))
+                                .foregroundStyle(doubanKind == key ? Color.ink : Color.ink.opacity(0.66))
                                 .frame(width: 62, height: 32)
                                 .panel(11, selected: doubanKind == key)
                         }.buttonStyle(Press())
@@ -1008,7 +1033,7 @@ struct DiscoverView: View {
                     }.padding(.horizontal, 20).padding(.vertical, 2)
                 }
                 Text("豆瓣列表同一时间只能用一个标签：选了年份/地区会覆盖上面的分类，点「清除日期/地区」可恢复分类。")
-                    .font(.system(size: 10)).foregroundStyle(.white.opacity(0.5)).lineLimit(2)
+                    .font(.system(size: 10)).foregroundStyle(Color.ink.opacity(0.5)).lineLimit(2)
                     .padding(.horizontal, 20)
             }
         } else if provider == "TMDB" {
@@ -1241,7 +1266,7 @@ struct DoubanCatalogPage: View {
                             sort = "recommend"
                         } label: {
                             Text(key == "movie" ? "电影" : "剧集").font(.footnote.bold())
-                                .foregroundStyle(kind == key ? .white : .white.opacity(0.72))
+                                .foregroundStyle(kind == key ? Color.ink : Color.ink.opacity(0.66))
                                 .frame(width: 62, height: 32)
                                 .panel(11, selected: kind == key)
                         }.buttonStyle(Press())
@@ -1283,7 +1308,7 @@ struct DoubanCatalogPage: View {
                     }.padding(.horizontal, 20).padding(.vertical, 2)
                 }
                 Text("豆瓣同一时间只能用一个标签：选日期/地区会覆盖上方分类；清除后回到分类。")
-                    .font(.system(size: 10)).foregroundStyle(.white.opacity(0.5)).lineLimit(2)
+                    .font(.system(size: 10)).foregroundStyle(Color.ink.opacity(0.5)).lineLimit(2)
                     .padding(.horizontal, 20)
             }.padding(.bottom, 4)
             GridLayoutControls().padding(.top, 4)
@@ -1500,9 +1525,9 @@ struct PlaybackSettingsPage: View {
                             Spacer()
                             Text("AetherEngine 播放器").foregroundStyle(Color.rose).font(.system(size: 16, weight: .semibold))
                         }
-                        Divider().overlay(.white.opacity(0.08))
+                        Divider().overlay(Color.hairline)
                         Text("当前系统使用开源 AetherEngine 内核（FFmpeg 解封装 + VideoToolbox 硬件解码），支持 MP4 / MKV / FLV / TS / HLS、HEVC 10bit、4K、多音轨与内嵌字幕；网盘原画、代理线路与本地猫源代理均带请求头直接播放，不再依赖系统 AVPlayer 对 MKV 的限制。")
-                            .font(.footnote).foregroundStyle(.white.opacity(0.7)).lineSpacing(3)
+                            .font(.footnote).foregroundStyle(Color.ink.opacity(0.7)).lineSpacing(3)
                         HStack {
                             Text("播放内核").font(.system(size: 16, weight: .semibold))
                             Spacer()
@@ -1521,7 +1546,7 @@ struct PlaybackSettingsPage: View {
 
                     Text("缓存与流畅度").font(.headline).padding(.horizontal, 4).padding(.top, 6)
                     VStack(alignment: .leading, spacing: 14) {
-                        Text("滑动快进依赖前向缓存池与磁盘缓存。前向缓存越大，拖动进度条后越快恢复到可播画面；网络一般时建议 40–64 秒，Wi-Fi 下可用 96–128 秒。").font(.footnote).foregroundStyle(.white.opacity(0.7)).lineSpacing(3)
+                        Text("滑动快进依赖前向缓存池与磁盘缓存。前向缓存越大，拖动进度条后越快恢复到可播画面；网络一般时建议 40–64 秒，Wi-Fi 下可用 96–128 秒。").font(.footnote).foregroundStyle(Color.ink.opacity(0.7)).lineSpacing(3)
                         HStack {
                             Text("向前缓存大小").font(.system(size: 16, weight: .semibold))
                             Spacer()
@@ -1538,7 +1563,7 @@ struct PlaybackSettingsPage: View {
                                 }
                             }.labelsHidden().pickerStyle(.menu).tint(.rose)
                         }
-                        Divider().overlay(.white.opacity(0.08))
+                        Divider().overlay(Color.hairline)
                         HStack {
                             Text("清晰度偏好").font(.system(size: 16, weight: .semibold))
                             Spacer()
@@ -1605,9 +1630,9 @@ struct PlaybackSettingsPage: View {
                         Label("支持 MKV / MP4 / MOV / FLV / TS / HLS 与 HEVC 10bit 4K", systemImage: "film.stack")
                         Label("支持猫源本机代理、夸克 / UC / 百度 / 阿里网盘直链与请求头透传", systemImage: "externaldrive.connected.to.line.below")
                         Label("音轨 / 内嵌字幕切换、2 倍速长按、自动连播与断点续播", systemImage: "captions.bubble")
-                    }.font(.footnote).foregroundStyle(.white.opacity(0.74)).padding(16).frame(maxWidth: .infinity, alignment: .leading).panel(18)
+                    }.font(.footnote).foregroundStyle(Color.ink.opacity(0.74)).padding(16).frame(maxWidth: .infinity, alignment: .leading).panel(18)
 
-                    Text("Qinghe映 1.1.0 (9) · AetherEngine is licensed under LGPL-3.0 with App Store exception.")
+                    Text("Qinghe映 1.1.0 (18) · AetherEngine is licensed under LGPL-3.0 with App Store exception.")
                         .font(.caption2).foregroundStyle(.secondary).padding(.vertical, 10).padding(.horizontal, 4)
                 }.padding(.horizontal, 20)
             }
@@ -1705,7 +1730,7 @@ struct PanAccountSheet: View {
                                     .scrollContentBackground(.hidden)
                                     .frame(height: 108)
                                     .padding(6)
-                            }.background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            }.background(Color.fieldFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                             HStack(spacing: 10) {
                                 Button { Task { await saveCookie() } } label: {
                                     Text("保存并立即生效").frame(maxWidth: .infinity).primaryStyle()

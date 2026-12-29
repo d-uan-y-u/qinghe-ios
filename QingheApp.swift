@@ -47,9 +47,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 struct QingheApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @AppStorage("themeName") private var themeName = "玫瑰红"
+    @AppStorage("appearance") private var appearance = "dark"
     var body: some Scene {
         WindowGroup {
-            LibraryView().id(themeName).preferredColorScheme(.dark).tint(.rose).buttonStyle(Press())
+            LibraryView()
+                .id(themeName)
+                .preferredColorScheme(AppAppearance(rawValue: appearance)?.scheme)
+                .tint(.rose)
+                .buttonStyle(Press())
         }
     }
 }
@@ -106,6 +111,9 @@ struct QingheApp: App {
     func begin(_ session: PlaybackSession) {
         withAnimation(.smooth(duration: 0.36)) { playback = session }
     }
+    func endPlayback() {
+        withAnimation(.easeOut(duration: 0.2)) { playback = nil }
+    }
 }
 
 enum Page: Hashable {
@@ -131,7 +139,7 @@ struct HomePoster: View {
                 .aspectRatio(2.0 / 3.0, contentMode: .fit)
                 .overlay(Artwork(url: show.poster ?? show.backdrop))
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(.white.opacity(0.08), lineWidth: 0.6))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.ink.opacity(0.08), lineWidth: 0.6))
             // 主页海报不再叠加白字标题，剧名直接看海报自带的 logo/片名。
             HStack(spacing: 3) {
                 if !show.year.isEmpty { Text(show.year) }
@@ -184,6 +192,9 @@ struct LibraryView: View {
     @AppStorage("history") var history = true
     @AppStorage("disk") var disk = "智能"
     @AppStorage("themeName") var themeName = "玫瑰红"
+    @AppStorage("appearance") var appearance = "dark"
+    @Environment(\.colorScheme) private var colorScheme
+    @Namespace private var tabNS
     let tabs = ["首页", "发现", "搜索", "我的"]
     let symbols = ["house", "safari", "magnifyingglass", "person"]
     var enabled: [Site] { cat.sites.filter { !library.data.disabled.contains($0.id) } }
@@ -211,18 +222,23 @@ struct LibraryView: View {
             if stack.isEmpty { tabBar.transition(.opacity) }
             if let page = stack.last {
                 destination(page).id(page).frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(LinearGradient(colors: [.wine, Color(white: 0.04)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
+                    .background(LinearGradient(colors: [.wine, Color.canvas], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
                     .modifier(BackEdges(active: page != .setup, back: back))
-                    .transition(.opacity).zIndex(2)
+                    .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.985)),
+                                            removal: .opacity))
+                    .zIndex(2)
             }
             if let playback = library.playback {
                 Cinema(session: playback, api: cat.api, library: library, openDrives: { drive in
                     if ["UC", "百度", "夸克", "阿里"].contains(drive) { disk = drive }
-                    library.playback = nil
-                    stack.append(.drives)
+                    library.endPlayback()
+                    withAnimation(.snappy(duration: 0.26)) { stack.append(.drives) }
                 }, close: {
-                    library.playback = nil
-                }).id(playback.id).ignoresSafeArea().transition(.opacity).zIndex(3)
+                    library.endPlayback()
+                }).id(playback.id).ignoresSafeArea()
+                    .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.985)),
+                                            removal: .opacity))
+                    .zIndex(3)
             }
         }.statusBarHidden(library.playback != nil).persistentSystemOverlays(.automatic)
         .task {
@@ -264,19 +280,26 @@ struct LibraryView: View {
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
         }
-        .animation(.easeOut(duration: 0.16), value: tab)
-        .animation(.easeOut(duration: 0.16), value: stack)
     }
-    /// 主页整屏底色：跟随当前大海报主色，由顶部主色自然渐变到酒红/深色，与下方内容连成一体。
-    private var homeBackdrop: some View {
+    /// 主页整屏底色：跟随当前大海报主色，由顶部主色自然渐变到酒红/深色（白色模式渐变到暖白纸面）。
+    @ViewBuilder private var homeBackdrop: some View {
         let onHome = tab == 0 && stack.isEmpty
-        return LinearGradient(stops: [
-            .init(color: (onHome ? heroTint : .wine).opacity(onHome ? 0.96 : 0.85), location: 0),
-            .init(color: (onHome ? heroTint : .wine).opacity(onHome ? 0.55 : 0.35), location: 0.24),
-            .init(color: .wine, location: 0.52),
-            .init(color: .wine, location: 0.72),
-            .init(color: Color(white: 0.04), location: 1)
-        ], startPoint: .top, endPoint: .bottom)
+        if colorScheme == .light {
+            LinearGradient(stops: [
+                .init(color: (onHome ? heroTint : Color.rose).opacity(onHome ? 0.20 : 0.08), location: 0),
+                .init(color: Color(red: 0.985, green: 0.977, blue: 0.985), location: 0.30),
+                .init(color: Color(red: 0.966, green: 0.956, blue: 0.968), location: 0.72),
+                .init(color: Color.canvas, location: 1)
+            ], startPoint: .top, endPoint: .bottom)
+        } else {
+            LinearGradient(stops: [
+                .init(color: (onHome ? heroTint : .wine).opacity(onHome ? 0.96 : 0.85), location: 0),
+                .init(color: (onHome ? heroTint : .wine).opacity(onHome ? 0.55 : 0.35), location: 0.24),
+                .init(color: .wine, location: 0.52),
+                .init(color: .wine, location: 0.72),
+                .init(color: Color.canvas, location: 1)
+            ], startPoint: .top, endPoint: .bottom)
+        }
     }
     @ViewBuilder var root: some View {
         switch tab {        case 0: home
@@ -311,16 +334,20 @@ struct LibraryView: View {
         }
     }
     func push(_ page: Page) {
-        stack.append(page)
+        withAnimation(.snappy(duration: 0.28)) { stack.append(page) }
     }
     func back() {
-        if !stack.isEmpty { stack.removeLast() }
-        else { tab = lastTab; lastTab = 0 }
+        withAnimation(.snappy(duration: 0.26)) {
+            if !stack.isEmpty { stack.removeLast() }
+            else { tab = lastTab; lastTab = 0 }
+        }
     }
     func select(_ index: Int) {
         guard tab != index else { return }
-        lastTab = tab
-        tab = index
+        withAnimation(.snappy(duration: 0.26)) {
+            lastTab = tab
+            tab = index
+        }
     }
     func open(_ show: Series) {
         push(.detail(show, [], nil))
@@ -351,26 +378,28 @@ struct LibraryView: View {
         HStack(spacing: 5) {
             ForEach(tabs.indices, id: \.self) { i in
                 Button {
-                    withAnimation(.easeOut(duration: 0.18)) { select(i) }
+                    select(i)
                 } label: {
                     VStack(spacing: 4) {
                         Image(systemName: symbols[i])
                             .font(.system(size: 22, weight: i == tab ? .semibold : .regular))
                             .symbolVariant(i == tab ? .fill : .none)
+                            .symbolEffect(.bounce, options: .nonRepeating, value: i == tab)
                         Text(tabs[i]).font(.caption2.weight(i == tab ? .bold : .medium))
                     }.frame(maxWidth: .infinity).frame(height: 56)
-                        .foregroundStyle(i == tab ? Color.rose : .white.opacity(0.88))
+                        .foregroundStyle(i == tab ? Color.rose : Color.ink.opacity(0.72))
                         .background {
                             if i == tab {
-                                Capsule().fill(LinearGradient(colors: [Color.rose.opacity(0.24), Color.white.opacity(0.08)], startPoint: .top, endPoint: .bottom))
-                                    .overlay(Capsule().stroke(Color.white.opacity(0.24), lineWidth: 0.8))
+                                Capsule().fill(LinearGradient(colors: [Color.rose.opacity(0.24), Color.ink.opacity(colorScheme == .dark ? 0.08 : 0.04)], startPoint: .top, endPoint: .bottom))
+                                    .overlay(Capsule().stroke(Color.ink.opacity(colorScheme == .dark ? 0.24 : 0.12), lineWidth: 0.8))
+                                    .matchedGeometryEffect(id: "tabPill", in: tabNS)
                             }
                         }
                         .scaleEffect(i == tab ? 1.0 : 0.96)
                 }.buttonStyle(Press())
             }
         }.padding(6).glassDock()
-            .padding(.horizontal, 18).padding(.bottom, 4)
+            .padding(.horizontal, 18).padding(.bottom, -4)
     }
 var homeCategoryList: [MediaCategory] {
         var list: [MediaCategory] = []
@@ -470,7 +499,7 @@ var homeCategoryList: [MediaCategory] {
             }
             .ignoresSafeArea(edges: .top)
             .refreshable { await loadHome() }
-            homeHeader.padding(.top, 8)
+            homeHeader
         }
     }
     var heroCarousel: some View {
@@ -535,13 +564,15 @@ var homeCategoryList: [MediaCategory] {
                         HStack(spacing: 3) {
                             Text(homePinnedCategory.isEmpty ? "豆瓣精选 · 高清海报" : "豆瓣 · \(DoubanService.category(homePinnedCategory).title)")
                             Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).opacity(0.6)
-                        }.font(.caption2.bold()).foregroundStyle(.white.opacity(0.68)).lineLimit(1)
+                        }.font(.caption2.bold()).foregroundStyle(Color.ink.opacity(0.66)).lineLimit(1)
                     }
                 }.contentShape(Rectangle())
             }.buttonStyle(Press())
             Spacer()
             RoundAction(symbol: "magnifyingglass", title: "搜索") { select(2) }
-        }.padding(.horizontal, 20)
+        }.padding(.horizontal, 12).padding(.vertical, 5)
+            .glassCapsule()
+            .padding(.horizontal, 12).padding(.top, 8)
     }
     func homeSection(_ section: HomeSectionState) -> some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -553,7 +584,7 @@ var homeCategoryList: [MediaCategory] {
                     HStack(spacing: 2) {
                         Text("更多")
                         Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
-                    }.font(.footnote.bold()).foregroundStyle(.white.opacity(0.7))
+                    }.font(.footnote.bold()).foregroundStyle(Color.ink.opacity(0.64))
                 }.buttonStyle(Press())
             }.padding(.horizontal, 20)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 3), spacing: 18) {

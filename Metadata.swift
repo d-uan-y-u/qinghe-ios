@@ -925,7 +925,7 @@ struct Artwork: View {
                     Text(wordmark).font(.system(size: 40, weight: .heavy, design: .serif)).minimumScaleFactor(0.4).lineLimit(1)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 } else {
-                    LinearGradient(colors: [.wine, .black], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    LinearGradient(colors: [ThemeStore.current.wine, .black], startPoint: .topLeading, endPoint: .bottomTrailing)
                         .overlay(Image(systemName: "film").foregroundStyle(.secondary))
                 }
             }.frame(width: size.size.width, height: size.size.height).clipped()
