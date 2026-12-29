@@ -265,7 +265,7 @@ extension LibraryView {
                         HStack {
                             Text("界面与动效").font(.headline)
                             Spacer()
-                            Text("可自由开关").font(.caption.bold).foregroundStyle(Color.rose)
+                            Text("可自由开关").font(.caption.bold()).foregroundStyle(Color.rose)
                         }
                         VStack(spacing: 12) {
                             Toggle("页面切换与弹入动画", isOn: $animPage)
