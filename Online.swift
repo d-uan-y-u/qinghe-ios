@@ -1035,52 +1035,166 @@ enum OnlineSubtitleProvider: String, CaseIterable, Identifiable {
     }
 }
 
-// MARK: - 弹幕渲染层（Canvas 绘制，不驱动 SwiftUI 逐条布局，几千条也流畅）
+// MARK: - 弹幕渲染层（独立 60fps 时间锚点 + Canvas 绘制，不带动整个播放器刷新）
+struct DanmakuStyleValue: Equatable {
+    var scale: CGFloat = 1
+    var opacity: Double = 1
+    var duration: Double = 8.5
+    var area: CGFloat = 0.55
+    var maxCount: Int = 42
+    var allowScroll = true
+    var allowTop = true
+    var allowBottom = true
+    var colorMode = "original"
+    var stroke = true
+}
+
 struct DanmakuOverlay: View {
     let comments: [DanmakuItem]
     let time: Double
+    let playing: Bool
+    let rate: Double
     let active: Bool
     let topInset: CGFloat
+    let style: DanmakuStyleValue
+
+    @State private var anchorTime: Double = 0
+    @State private var anchorDate: Date = Date()
 
     var body: some View {
-        Canvas { context, size in
-            guard active, !comments.isEmpty, size.width > 10 else { return }
-            let window = 8.5
-            let lanes = max(4, min(10, Int((size.height - topInset - 80) / 30)))
-            let laneH = min(30.0, (size.height - topInset - 80) / CGFloat(lanes))
-            let low = time - window - 0.2
-            let high = time + 0.15
-            // 只需扫描生效时间窗内的弹幕
-            var lo = 0, hi = comments.count
-            while lo < hi { let mid = (lo + hi) / 2; if comments[mid].time < low { lo = mid + 1 } else { hi = mid } }
-            var index = lo
-            var drawn = 0
-            while index < comments.count, drawn < 70 {
-                let item = comments[index]
-                if item.time > high { break }
-                let age = time - item.time
-                if age >= 0 {
-                    let baseColor = item.color == 0 ? Color.white : Color(red: Double((item.color >> 16) & 0xFF) / 255, green: Double((item.color >> 8) & 0xFF) / 255, blue: Double(item.color & 0xFF) / 255)
-                    let text = Text(item.text).font(.system(size: 17, weight: .semibold)).foregroundColor(baseColor)
-                    if item.mode == 4 || item.mode == 5 {
-                        if age <= 4.0 {
-                            let y = item.mode == 5 ? topInset + 18 + CGFloat(item.id % max(1, lanes - 2)) * laneH : size.height - 96 - CGFloat(item.id % 2) * laneH
-                            context.draw(text, at: CGPoint(x: size.width / 2, y: y), anchor: .center)
-                            drawn += 1
-                        }
-                    } else {
-                        let progress = age / window
-                        let x = size.width - CGFloat(progress) * (size.width + 420) + 10
-                        let lane = item.id % max(1, lanes)
-                        let y = topInset + 14 + CGFloat(lane) * laneH
-                        context.draw(text, at: CGPoint(x: x, y: y), anchor: .leading)
-                        drawn += 1
-                    }
-                }
-                index += 1
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !active || comments.isEmpty)) { timeline in
+            let current = playbackTime(at: timeline.date)
+            Canvas { context, size in
+                draw(in: &context, size: size, at: current)
             }
         }
         .allowsHitTesting(false)
+        .onAppear {
+            anchorTime = time
+            anchorDate = Date()
+        }
+        .onChange(of: time) { _, value in
+            let now = Date()
+            let predicted = playbackTime(at: now)
+            if !playing {
+                anchorTime = value
+                anchorDate = now
+            } else {
+                let error = value - predicted
+                if abs(error) > 0.8 {
+                    anchorTime = value
+                    anchorDate = now
+                } else if abs(error) > 0.015 {
+                    // 平滑纠偏：只拉回 30% 误差，避免低频时钟更新造成肉眼可见跳动。
+                    anchorTime = predicted + error * 0.3
+                    anchorDate = now
+                }
+            }
+        }
+        .onChange(of: playing) { wasPlaying, _ in
+            let now = Date()
+            let current = anchorTime + (wasPlaying ? max(0, now.timeIntervalSince(anchorDate)) * max(0.1, rate) : 0)
+            anchorTime = current
+            anchorDate = now
+        }
+        .onChange(of: rate) { oldRate, _ in
+            let now = Date()
+            let current = anchorTime + (playing ? max(0, now.timeIntervalSince(anchorDate)) * Double(max(Float(0.1), oldRate)) : 0)
+            anchorTime = current
+            anchorDate = now
+        }
+        .onChange(of: active) { _, on in
+            if on {
+                anchorTime = time
+                anchorDate = Date()
+            }
+        }
+    }
+
+    private func playbackTime(at date: Date) -> Double {
+        guard playing else { return anchorTime }
+        return anchorTime + max(0, date.timeIntervalSince(anchorDate)) * max(0.1, rate)
+    }
+
+    private func draw(in context: inout GraphicsContext, size: CGSize, at current: Double) {
+        guard active, !comments.isEmpty, size.width > 10, current.isFinite else { return }
+        let window = max(3.0, style.duration)
+        let area = max(0.2, min(1.0, style.area))
+        let usableHeight = max(60, (size.height - topInset - 36) * area)
+        let scale = max(0.7, min(2.0, style.scale))
+        let font = Font.system(size: 17 * scale, weight: .semibold)
+        let laneSpacing = max(22, 27 * scale)
+        let lanes = max(2, min(18, Int(usableHeight / laneSpacing)))
+        let laneH = usableHeight / CGFloat(lanes)
+        let low = current - window * 1.08 - 0.15
+        let high = current + 0.15
+        var lo = 0, hi = comments.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if comments[mid].time < low { lo = mid + 1 } else { hi = mid }
+        }
+        var index = lo
+        var drawn = 0
+        let limit = max(8, min(96, style.maxCount))
+        let whiteOnly = style.colorMode == "white"
+        let alpha = max(0.1, min(1.0, style.opacity))
+        let outline = max(1.0, 1.5 * scale)
+        while index < comments.count, drawn < limit {
+            let item = comments[index]
+            if item.time > high { break }
+            let age = current - item.time
+            if age >= 0 {
+                let fixed = item.mode == 4 || item.mode == 5
+                if fixed {
+                    let isTop = item.mode == 5
+                    if (isTop && !style.allowTop) || (!isTop && !style.allowBottom) {
+                        index += 1
+                        continue
+                    }
+                    if age <= 4.0 {
+                        let lane = item.id % max(1, lanes)
+                        let y = isTop
+                            ? topInset + 16 + CGFloat(lane) * laneH
+                            : size.height - 92 - CGFloat(item.id % 2) * laneH
+                        drawText(item, in: &context, at: CGPoint(x: size.width / 2, y: y), anchor: .center,
+                                 font: font, whiteOnly: whiteOnly, alpha: alpha, outline: outline)
+                        drawn += 1
+                    }
+                } else if style.allowScroll {
+                    let progress = age / window
+                    if progress <= 1.08 {
+                        let travel = size.width + 520 * scale
+                        let x = size.width - CGFloat(progress) * travel + 12
+                        let lane = item.id % max(1, lanes)
+                        let y = topInset + 16 + CGFloat(lane) * laneH
+                        drawText(item, in: &context, at: CGPoint(x: x, y: y), anchor: .leading,
+                                 font: font, whiteOnly: whiteOnly, alpha: alpha, outline: outline)
+                        drawn += 1
+                    }
+                }
+            }
+            index += 1
+        }
+    }
+
+    private func drawText(_ item: DanmakuItem, in context: inout GraphicsContext, at point: CGPoint, anchor: UnitPoint,
+                          font: Font, whiteOnly: Bool, alpha: Double, outline: CGFloat) {
+        let baseColor: Color
+        if whiteOnly || item.color == 0 {
+            baseColor = .white
+        } else {
+            baseColor = Color(red: Double((item.color >> 16) & 0xFF) / 255,
+                              green: Double((item.color >> 8) & 0xFF) / 255,
+                              blue: Double(item.color & 0xFF) / 255)
+        }
+        let text = Text(item.text).font(font).foregroundColor(baseColor.opacity(alpha))
+        if style.stroke {
+            var shadowed = context
+            shadowed.addFilter(.shadow(color: .black.opacity(0.9 * alpha), radius: outline, x: 0, y: 1.1))
+            shadowed.draw(text, at: point, anchor: anchor)
+        } else {
+            context.draw(text, at: point, anchor: anchor)
+        }
     }
 }
 

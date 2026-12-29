@@ -261,6 +261,26 @@ extension LibraryView {
                         Text("切换后全 App 强调色、按钮、选中态和背景主色会一起更换。")
                             .font(.caption2).foregroundStyle(.secondary)
                     }.padding(16).panel().padding(.top, 4)
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("界面与动效").font(.headline)
+                            Spacer()
+                            Text("可自由开关").font(.caption.bold).foregroundStyle(Color.rose)
+                        }
+                        VStack(spacing: 12) {
+                            Toggle("页面切换与弹入动画", isOn: $animPage)
+                            Toggle("首页轮播海报 → 详情页共享转场", isOn: $animHero)
+                            Toggle("详情页头图滚动视差与顶栏渐变", isOn: $animDetailParallax)
+                            Toggle("首页卡片渐入上浮", isOn: $animListReveal)
+                            Toggle("全屏控件与面板动效", isOn: $animPlayer)
+                            Toggle("控制栏出现时字幕上移避让", isOn: $playerSubtitleAvoid)
+                            Toggle("触感反馈（点按轻震）", isOn: $hapticsEnabled)
+                            Toggle("白色模式柔和卡片阴影", isOn: $softCardShadow)
+                            Toggle("首页轮播显示页码圆点", isOn: $heroDots)
+                        }.tint(Color.rose)
+                        Text("关闭后对应动画/效果立即停用，不影响播放与功能；字幕、弹幕样式在播放器内单独设置。")
+                            .font(.caption2).foregroundStyle(.secondary).lineSpacing(2)
+                    }.padding(16).panel().padding(.top, 4)
                     row("globe", "TMDB 官网信息", library.token.isEmpty ? "配置 TMDB" : "官方 API · 简体中文", .tmdb)
                     Text("首页顶部轮播与「最新国产剧 / 最新电影 / 豆瓣高分 / 冷门佳片」多分区会一起展示；点「更多」可按年份/地区/分类筛选，分类入口在主页左上角品牌处。").font(.caption).foregroundStyle(.secondary).padding(.top, 6)
                     Text("播放与续播").font(.headline).padding(.top, 14)
@@ -271,7 +291,7 @@ extension LibraryView {
                     Text("播放失败时不会自动改线路或清晰度，请在播放器里手动切换。")
                         .font(.caption2).foregroundStyle(.secondary)
                     row("link", "打开视频直链", "", .link)
-                    Text("Qinghe映 1.1.0 (18) · 影视资料来自 TMDB 官网、豆瓣及所选站点。This product uses the TMDB API but is not endorsed or certified by TMDB.")
+                    Text("Qinghe映 1.1.0 (19) · 影视资料来自 TMDB 官网、豆瓣及所选站点。This product uses the TMDB API but is not endorsed or certified by TMDB.")
                         .font(.caption).foregroundStyle(.secondary).padding(.vertical, 14)
                 }.padding(.horizontal, 20)
             }
@@ -1632,7 +1652,7 @@ struct PlaybackSettingsPage: View {
                         Label("音轨 / 内嵌字幕切换、2 倍速长按、自动连播与断点续播", systemImage: "captions.bubble")
                     }.font(.footnote).foregroundStyle(Color.ink.opacity(0.74)).padding(16).frame(maxWidth: .infinity, alignment: .leading).panel(18)
 
-                    Text("Qinghe映 1.1.0 (18) · AetherEngine is licensed under LGPL-3.0 with App Store exception.")
+                    Text("Qinghe映 1.1.0 (19) · AetherEngine is licensed under LGPL-3.0 with App Store exception.")
                         .font(.caption2).foregroundStyle(.secondary).padding(.vertical, 10).padding(.horizontal, 4)
                 }.padding(.horizontal, 20)
             }

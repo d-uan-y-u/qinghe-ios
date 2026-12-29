@@ -57,6 +57,33 @@ enum AppAppearance: String, CaseIterable, Identifiable {
     }
 }
 
+/// 界面动效与手感开关：设置页可分别关闭任意一项，默认保持开启（轮播圆点默认关闭，保持纯海报）。
+enum AppMotion {
+    static func flag(_ key: String, _ fallback: Bool) -> Bool {
+        UserDefaults.standard.object(forKey: key) == nil ? fallback : UserDefaults.standard.bool(forKey: key)
+    }
+    static var page: Bool { flag("animPage", true) }
+    static var hero: Bool { flag("animHero", true) }
+    static var detailParallax: Bool { flag("animDetailParallax", true) }
+    static var listReveal: Bool { flag("animListReveal", true) }
+    static var player: Bool { flag("animPlayer", true) }
+    static var subtitleAvoid: Bool { flag("playerSubtitleAvoid", true) }
+    static var haptics: Bool { flag("hapticsEnabled", true) }
+    static var softShadow: Bool { flag("softCardShadow", true) }
+    static var heroDots: Bool { flag("heroDots", false) }
+}
+
+enum Haptics {
+    static func impact(_ style: UIImpactFeedbackGenerator.FeedbackStyle = .light) {
+        guard AppMotion.haptics else { return }
+        UIImpactFeedbackGenerator(style: style).impactOccurred()
+    }
+    static func selection() {
+        guard AppMotion.haptics else { return }
+        UISelectionFeedbackGenerator().selectionChanged()
+    }
+}
+
 extension Color {
     /// 根据系统亮/暗模式自动切换的语义色，供白色界面与深色界面共用一套组件。
     private static func adaptive(_ light: UIColor, _ dark: UIColor) -> Color {
@@ -97,6 +124,9 @@ struct LiquidGlassModifier<S: InsettableShape>: ViewModifier {
     let shape: S
     var selected = false
     var interactive = true
+    var softShadow = false
+    @Environment(\.colorScheme) private var colorScheme
+    @AppStorage("softCardShadow") private var softCardShadowOn = true
 
     func body(content: Content) -> some View {
         content
@@ -105,6 +135,8 @@ struct LiquidGlassModifier<S: InsettableShape>: ViewModifier {
                 ? LinearGradient(colors: [Color.rose.opacity(0.38), Color.rose.opacity(0.18)], startPoint: .topLeading, endPoint: .bottomTrailing)
                 : LinearGradient(colors: [Color.glassTop, Color.glassBottom], startPoint: .topLeading, endPoint: .bottomTrailing)))
             .overlay(shape.strokeBorder(selected ? Color.rose.opacity(0.72) : Color.glassStroke, lineWidth: selected ? 1.2 : 0.8))
+            .shadow(color: colorScheme == .light && softShadow && softCardShadowOn ? Color.black.opacity(selected ? 0.11 : 0.07) : .clear,
+                    radius: selected ? 9 : 6, x: 0, y: selected ? 4 : 3)
     }
 }
 
@@ -120,11 +152,30 @@ extension View {
         modifier(LiquidGlassModifier(shape: Capsule(), selected: selected))
     }
     func glassDock() -> some View {
-        modifier(LiquidGlassModifier(shape: Capsule(), selected: false))
+        modifier(LiquidGlassModifier(shape: Capsule(), selected: false, softShadow: true))
     }
     func panel(_ radius: CGFloat = 20, selected: Bool = false) -> some View {
-        modifier(LiquidGlassModifier(shape: RoundedRectangle(cornerRadius: radius, style: .continuous), selected: selected))
+        modifier(LiquidGlassModifier(shape: RoundedRectangle(cornerRadius: radius, style: .continuous), selected: selected, softShadow: true))
     }
+}
+
+/// 列表渐入：启用时元素首次出现轻微上浮淡入，关闭后直接显示。
+struct RevealOnAppear: ViewModifier {
+    @AppStorage("animListReveal") private var enabled = true
+    @State private var shown = false
+    func body(content: Content) -> some View {
+        content
+            .opacity(!enabled || shown ? 1 : 0)
+            .offset(y: !enabled || shown ? 0 : 10)
+            .onAppear {
+                guard enabled, !shown else { return }
+                withAnimation(.smooth(duration: 0.34)) { shown = true }
+            }
+    }
+}
+
+extension View {
+    func revealOnAppear() -> some View { modifier(RevealOnAppear()) }
 }
 
 struct Press: ButtonStyle {

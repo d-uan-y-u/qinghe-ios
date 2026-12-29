@@ -109,10 +109,18 @@ struct QingheApp: App {
         persist()
     }
     func begin(_ session: PlaybackSession) {
-        withAnimation(.smooth(duration: 0.36)) { playback = session }
+        if AppMotion.player {
+            withAnimation(.smooth(duration: 0.36)) { playback = session }
+        } else {
+            playback = session
+        }
     }
     func endPlayback() {
-        withAnimation(.easeOut(duration: 0.2)) { playback = nil }
+        if AppMotion.player {
+            withAnimation(.easeOut(duration: 0.2)) { playback = nil }
+        } else {
+            playback = nil
+        }
     }
 }
 
@@ -193,8 +201,20 @@ struct LibraryView: View {
     @AppStorage("disk") var disk = "智能"
     @AppStorage("themeName") var themeName = "玫瑰红"
     @AppStorage("appearance") var appearance = "dark"
+    @AppStorage("animPage") var animPage = true
+    @AppStorage("animHero") var animHero = true
+    @AppStorage("animDetailParallax") var animDetailParallax = true
+    @AppStorage("animListReveal") var animListReveal = true
+    @AppStorage("animPlayer") var animPlayer = true
+    @AppStorage("playerSubtitleAvoid") var playerSubtitleAvoid = true
+    @AppStorage("hapticsEnabled") var hapticsEnabled = true
+    @AppStorage("softCardShadow") var softCardShadow = true
+    @AppStorage("heroDots") var heroDots = false
     @Environment(\.colorScheme) private var colorScheme
     @Namespace private var tabNS
+    @Namespace private var heroNS
+    @State private var heroFlightKey: String? = nil
+    @State private var heroFlightShowID: String? = nil
     let tabs = ["首页", "发现", "搜索", "我的"]
     let symbols = ["house", "safari", "magnifyingglass", "person"]
     var enabled: [Site] { cat.sites.filter { !library.data.disabled.contains($0.id) } }
@@ -224,20 +244,21 @@ struct LibraryView: View {
                 destination(page).id(page).frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(LinearGradient(colors: [.wine, Color.canvas], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
                     .modifier(BackEdges(active: page != .setup, back: back))
-                    .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.985)),
-                                            removal: .opacity))
+                    .transition(animPage ? .asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.985)),
+                                                       removal: .opacity) : .identity)
                     .zIndex(2)
             }
             if let playback = library.playback {
                 Cinema(session: playback, api: cat.api, library: library, openDrives: { drive in
                     if ["UC", "百度", "夸克", "阿里"].contains(drive) { disk = drive }
                     library.endPlayback()
-                    withAnimation(.snappy(duration: 0.26)) { stack.append(.drives) }
+                    if animPage { withAnimation(.snappy(duration: 0.26)) { stack.append(.drives) } }
+                    else { stack.append(.drives) }
                 }, close: {
                     library.endPlayback()
                 }).id(playback.id).ignoresSafeArea()
-                    .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.985)),
-                                            removal: .opacity))
+                    .transition(animPlayer ? .asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.985)),
+                                                         removal: .opacity) : .identity)
                     .zIndex(3)
             }
         }.statusBarHidden(library.playback != nil).persistentSystemOverlays(.automatic)
@@ -318,7 +339,9 @@ struct LibraryView: View {
     @ViewBuilder func destination(_ page: Page) -> some View {
         switch page {
         case let .detail(show, results, resume):
-            Details(seed: show, hits: results, resume: resume, library: library, cat: cat, back: back, push: push)
+            Details(seed: show, hits: results, resume: resume, library: library, cat: cat, back: back, push: push,
+                    heroNS: (animHero && heroFlightShowID == show.id) ? heroNS : nil,
+                    heroID: (animHero && heroFlightShowID == show.id) ? heroFlightKey : nil)
         case .person(let member):
             PersonPage(member: member, library: library, back: back, push: push)
         case let .catalog(title, kind, tag, sort):
@@ -334,22 +357,54 @@ struct LibraryView: View {
         }
     }
     func push(_ page: Page) {
-        withAnimation(.snappy(duration: 0.28)) { stack.append(page) }
+        let animate = animPage || (animHero && heroFlightKey != nil)
+        if animate {
+            withAnimation(animPage ? .snappy(duration: 0.28) : .smooth(duration: 0.38)) { stack.append(page) }
+        } else {
+            stack.append(page)
+        }
     }
     func back() {
-        withAnimation(.snappy(duration: 0.26)) {
+        let returningHero = stack.count == 1 && heroFlightShowID != nil
+        let animate = animPage || returningHero
+        Haptics.selection()
+        if animate {
+            withAnimation(returningHero ? .snappy(duration: 0.34) : .snappy(duration: 0.26)) {
+                if !stack.isEmpty { stack.removeLast() }
+                else { tab = lastTab; lastTab = 0 }
+                if stack.isEmpty { heroFlightShowID = nil; heroFlightKey = nil }
+            }
+        } else {
             if !stack.isEmpty { stack.removeLast() }
             else { tab = lastTab; lastTab = 0 }
+            if stack.isEmpty { heroFlightShowID = nil; heroFlightKey = nil }
         }
     }
     func select(_ index: Int) {
         guard tab != index else { return }
-        withAnimation(.snappy(duration: 0.26)) {
+        Haptics.selection()
+        if animPage {
+            withAnimation(.snappy(duration: 0.26)) {
+                lastTab = tab
+                tab = index
+            }
+        } else {
             lastTab = tab
             tab = index
         }
     }
+    func openFromHero(_ show: Series) {
+        if animHero {
+            heroFlightKey = "hero-\(show.id)"
+            heroFlightShowID = show.id
+            push(.detail(show, [], nil))
+        } else {
+            open(show)
+        }
+    }
     func open(_ show: Series) {
+        heroFlightShowID = nil
+        heroFlightKey = nil
         push(.detail(show, [], nil))
     }
     func selectCategory(_ category: MediaCategory) {
@@ -381,10 +436,7 @@ struct LibraryView: View {
                     select(i)
                 } label: {
                     VStack(spacing: 4) {
-                        Image(systemName: symbols[i])
-                            .font(.system(size: 22, weight: i == tab ? .semibold : .regular))
-                            .symbolVariant(i == tab ? .fill : .none)
-                            .symbolEffect(.bounce, options: .nonRepeating, value: i == tab)
+                        tabIcon(i)
                         Text(tabs[i]).font(.caption2.weight(i == tab ? .bold : .medium))
                     }.frame(maxWidth: .infinity).frame(height: 56)
                         .foregroundStyle(i == tab ? Color.rose : Color.ink.opacity(0.72))
@@ -392,14 +444,24 @@ struct LibraryView: View {
                             if i == tab {
                                 Capsule().fill(LinearGradient(colors: [Color.rose.opacity(0.24), Color.ink.opacity(colorScheme == .dark ? 0.08 : 0.04)], startPoint: .top, endPoint: .bottom))
                                     .overlay(Capsule().stroke(Color.ink.opacity(colorScheme == .dark ? 0.24 : 0.12), lineWidth: 0.8))
-                                    .matchedGeometryEffect(id: "tabPill", in: tabNS)
+                                    .matchedGeometryEffect(id: animPage ? "tabPill" : "tabPill-\(i)", in: tabNS)
                             }
                         }
-                        .scaleEffect(i == tab ? 1.0 : 0.96)
+                        .scaleEffect(animPage && i == tab ? 1.0 : 0.96)
                 }.buttonStyle(Press())
             }
         }.padding(6).glassDock()
             .padding(.horizontal, 18).padding(.bottom, -4)
+    }
+    @ViewBuilder private func tabIcon(_ i: Int) -> some View {
+        let base = Image(systemName: symbols[i])
+            .font(.system(size: 22, weight: i == tab ? .semibold : .regular))
+            .symbolVariant(i == tab ? .fill : .none)
+        if animPage {
+            base.symbolEffect(.bounce, options: .nonRepeating, value: i == tab)
+        } else {
+            base
+        }
     }
 var homeCategoryList: [MediaCategory] {
         var list: [MediaCategory] = []
@@ -487,14 +549,15 @@ var homeCategoryList: [MediaCategory] {
                     if !heroItems.isEmpty { heroCarousel }
                     if !library.data.recent.isEmpty {
                         recentRail
+                            .revealOnAppear()
                             .padding(.top, 12)
                             .zIndex(2)
                     }
                     if !homeStatus.isEmpty { statusView.padding(.top, 24) }
                     ForEach(sections) { section in
-                        if !section.items.isEmpty { homeSection(section).padding(.top, 24) }
+                        if !section.items.isEmpty { homeSection(section).revealOnAppear().padding(.top, 24) }
                     }
-                    if !library.data.saved.isEmpty { savedRail.padding(.top, 24) }
+                    if !library.data.saved.isEmpty { savedRail.revealOnAppear().padding(.top, 24) }
                 }.padding(.top, 0).padding(.bottom, 132)
             }
             .ignoresSafeArea(edges: .top)
@@ -531,16 +594,44 @@ var homeCategoryList: [MediaCategory] {
                 }
             }
         }
+        .overlay(alignment: .bottom) {
+            if heroDots && items.count > 1 {
+                HStack(spacing: 5) {
+                    ForEach(items.indices, id: \.self) { index in
+                        Capsule()
+                            .fill(index == hero ? Color.white : Color.white.opacity(0.36))
+                            .frame(width: index == hero ? 16 : 6, height: 6)
+                            .animation(animPage ? .snappy(duration: 0.22) : nil, value: hero)
+                    }
+                }
+                .padding(.horizontal, 9).padding(.vertical, 6)
+                .background(Color.black.opacity(0.28), in: Capsule())
+                .padding(.bottom, 12)
+                .allowsHitTesting(false)
+            }
+        }
         .onChange(of: items.count) { _, count in
             if hero >= max(count, 1) { hero = 0 }
         }
     }
     /// 首页轮播区高度：全屏铺满式大海报。
     private var heroBoxHeight: CGFloat { max(520, min(680, UIScreen.main.bounds.height * 0.68)) }
+    @ViewBuilder private func heroPosterArtwork(_ show: Series) -> some View {
+        let art = Artwork(url: show.poster ?? show.backdrop, fallback: show.backdrop)
+        if animHero {
+            if heroFlightShowID == show.id && !stack.isEmpty {
+                art.opacity(0)
+            } else {
+                art.matchedGeometryEffect(id: "hero-\(show.id)", in: heroNS)
+            }
+        } else {
+            art
+        }
+    }
     func heroPage(_ show: Series) -> some View {
         ZStack(alignment: .bottom) {
             // 纯海报：首页轮播只铺满海报原图，不叠加播放按钮、收藏加号、评分或任何文字；点整张海报进入详情页。
-            Artwork(url: show.poster ?? show.backdrop, fallback: show.backdrop)
+            heroPosterArtwork(show)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             LinearGradient(stops: [
                 .init(color: .clear, location: 0.74),
@@ -552,27 +643,23 @@ var homeCategoryList: [MediaCategory] {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
         .contentShape(Rectangle())
-        .onTapGesture { open(show) }
+        .onTapGesture { openFromHero(show) }
     }
     var homeHeader: some View {
-        HStack(spacing: 10) {
-            Button { showCategories = true } label: {
-                HStack(spacing: 9) {
-                    Image("brand").resizable().frame(width: 34, height: 34).clipShape(RoundedRectangle(cornerRadius: 10))
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Qinghe映").font(.title2.bold())
-                        HStack(spacing: 3) {
-                            Text(homePinnedCategory.isEmpty ? "豆瓣精选 · 高清海报" : "豆瓣 · \(DoubanService.category(homePinnedCategory).title)")
-                            Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).opacity(0.6)
-                        }.font(.caption2.bold()).foregroundStyle(Color.ink.opacity(0.66)).lineLimit(1)
-                    }
-                }.contentShape(Rectangle())
-            }.buttonStyle(Press())
-            Spacer()
-            RoundAction(symbol: "magnifyingglass", title: "搜索") { select(2) }
-        }.padding(.horizontal, 12).padding(.vertical, 5)
+        Button { showCategories = true } label: {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Qinghe映").font(.title3.bold())
+                HStack(spacing: 3) {
+                    Text(homePinnedCategory.isEmpty ? "豆瓣精选 · 高清海报" : "豆瓣 · \(DoubanService.category(homePinnedCategory).title)")
+                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).opacity(0.6)
+                }.font(.caption2.bold()).foregroundStyle(Color.ink.opacity(0.66)).lineLimit(1)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 6)
+            .contentShape(Rectangle())
             .glassCapsule()
-            .padding(.horizontal, 12).padding(.top, 8)
+        }.buttonStyle(Press())
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16).padding(.top, 8)
     }
     func homeSection(_ section: HomeSectionState) -> some View {
         VStack(alignment: .leading, spacing: 10) {

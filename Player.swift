@@ -1502,7 +1502,55 @@ struct Cinema: View {
     @AppStorage("danmakuProvider") var danmakuProvider = "auto"
     @AppStorage("subtitleProvider") var subtitleProvider = "auto"
     @AppStorage("qualityPreference") var qualityPreference = "原画优先"
-    enum Panel { case episodes, sources, speeds, info, tracks, subtitles, danmaku, skip, settings, subtitleStyle }
+    // build19：弹幕自定义样式（全部持久化，二级面板里调）
+    @AppStorage("danmakuScale") var danmakuScale = 1.0
+    @AppStorage("danmakuOpacity") var danmakuOpacity = 1.0
+    @AppStorage("danmakuSpeed") var danmakuSpeed = "standard"
+    @AppStorage("danmakuArea") var danmakuArea = "half"
+    @AppStorage("danmakuDensity") var danmakuDensity = "standard"
+    @AppStorage("danmakuAllowScroll") var danmakuAllowScroll = true
+    @AppStorage("danmakuAllowTop") var danmakuAllowTop = true
+    @AppStorage("danmakuAllowBottom") var danmakuAllowBottom = true
+    @AppStorage("danmakuColorMode") var danmakuColorMode = "original"
+    @AppStorage("danmakuStroke") var danmakuStroke = true
+    // build19：动效相关开关（和设置页「界面与动效」一一对应）
+    @AppStorage("animPlayer") var animPlayer = true
+    @AppStorage("playerSubtitleAvoid") var playerSubtitleAvoid = true
+    @AppStorage("hapticsEnabled") var hapticsEnabled = true
+    enum Panel { case episodes, sources, speeds, info, tracks, subtitles, danmaku, danmakuStyle, skip, settings, subtitleStyle }
+    private var danmakuStyle: DanmakuStyleValue {
+        let window: Double
+        switch danmakuSpeed {
+        case "slow": window = 11.5
+        case "fast": window = 6.2
+        default: window = 8.5
+        }
+        let area: CGFloat
+        switch danmakuArea {
+        case "third": area = 0.33
+        case "twoThirds": area = 0.67
+        case "full": area = 1.0
+        default: area = 0.5
+        }
+        let limit: Int
+        switch danmakuDensity {
+        case "low": limit = 20
+        case "high": limit = 72
+        default: limit = 42
+        }
+        return DanmakuStyleValue(scale: CGFloat(max(0.7, min(2.0, danmakuScale))),
+                                 opacity: max(0.2, min(1.0, danmakuOpacity)),
+                                 duration: window,
+                                 area: area,
+                                 maxCount: limit,
+                                 allowScroll: danmakuAllowScroll,
+                                 allowTop: danmakuAllowTop,
+                                 allowBottom: danmakuAllowBottom,
+                                 colorMode: danmakuColorMode,
+                                 stroke: danmakuStroke)
+    }
+    private var canAnimate: Bool { animPlayer }
+    private var subtitleLift: CGFloat { playerSubtitleAvoid ? 108 : 34 }
     private var subtitleStyle: SubtitleStyleValue {
         SubtitleStyleValue(scale: subtitleScale,
                            stroke: subtitleStroke,
@@ -1575,6 +1623,7 @@ struct Cinema: View {
         case .tracks: return "音轨 · 视频轨 · 清晰度"
         case .subtitles: return "字幕 · 自动匹配当前集"
         case .danmaku: return "弹幕 · 自动匹配当前集"
+        case .danmakuStyle: return "弹幕设置"
         case .skip: return "定位并跳过片头片尾"
         case .settings: return "全屏与播放设置"
         case .subtitleStyle: return "字幕设置"
@@ -1616,23 +1665,24 @@ struct Cinema: View {
         hideTask = Task {
             do { try await Task.sleep(for: .seconds(4)) } catch { return }
             guard !Task.isCancelled else { return }
-            withAnimation(.smooth(duration: 0.34)) { visible = false }
+            if canAnimate { withAnimation(.smooth(duration: 0.34)) { visible = false } } else { visible = false }
         }
     }
     private func reveal() {
         hideTask?.cancel()
-        withAnimation(.smooth(duration: 0.34)) { visible = true }
+        if canAnimate { withAnimation(.smooth(duration: 0.34)) { visible = true } } else { visible = true }
         resetTimer()
     }
     private func clear() {
         hideTask?.cancel()
-        withAnimation(.smooth(duration: 0.38)) { visible = false; panel = nil }
+        if canAnimate { withAnimation(.smooth(duration: 0.38)) { visible = false; panel = nil } } else { visible = false; panel = nil }
     }
     private func clearPanel() {
-        withAnimation(.snappy(duration: 0.28)) { panel = nil; panelError = "" }
+        if canAnimate { withAnimation(.snappy(duration: 0.28)) { panel = nil; panelError = "" } } else { panel = nil; panelError = "" }
         resetTimer()
     }
     private func choose(_ number: Int, line: String? = nil) {
+        Haptics.selection()
         let keep = number == engine.episode
         let position = keep ? engine.elapsed : library.position(session.show, number)
         pendingLine = ""
@@ -1659,11 +1709,12 @@ struct Cinema: View {
         panelError = engine.problem ?? ""
         failedLineID = engine.active.isEmpty ? (line?.id ?? "") : engine.active
         hideTask?.cancel()
-        withAnimation(.snappy(duration: 0.32)) { panel = .sources }
+        if canAnimate { withAnimation(.snappy(duration: 0.32)) { panel = .sources } } else { panel = .sources }
     }
     private func openPanel(_ value: Panel) {
         if value == .sources { showSources(); return }
-        withAnimation(.snappy(duration: 0.32)) { panel = panel == value ? nil : value }
+        Haptics.selection()
+        if canAnimate { withAnimation(.snappy(duration: 0.32)) { panel = panel == value ? nil : value } } else { panel = panel == value ? nil : value }
         hideTask?.cancel()
     }
     private func openLogin() {
@@ -1683,19 +1734,19 @@ struct Cinema: View {
         // 不再等旋转回调再关：那 0.3~0.8 秒里播放器被锁成横屏内容塞在竖屏容器里，看起来就是“卡在画面”。
         // 现在同时请求转回竖屏并立刻淡出播放器，详情页马上出现并跟着窗口顺滑转正。
         InterfaceOrientation.lock(.portrait)
-        withAnimation(.easeOut(duration: 0.2)) { close() }
+        if canAnimate { withAnimation(.easeOut(duration: 0.2)) { close() } } else { close() }
     }
     private func setHUD(_ value: HUDMessage?) {
         hudTask?.cancel()
-        withAnimation(.easeOut(duration: 0.12)) { hud = value }
+        if canAnimate { withAnimation(.easeOut(duration: 0.12)) { hud = value } } else { hud = value }
     }
     private func flashHUD(_ value: HUDMessage, delay: Double = 0.85) {
         hudTask?.cancel()
-        withAnimation(.easeOut(duration: 0.12)) { hud = value }
+        if canAnimate { withAnimation(.easeOut(duration: 0.12)) { hud = value } } else { hud = value }
         hudTask = Task {
             do { try await Task.sleep(for: .seconds(delay)) } catch { return }
             guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.2)) { if hud == value { hud = nil } }
+            if canAnimate { withAnimation(.easeOut(duration: 0.2)) { if hud == value { hud = nil } } } else if hud == value { hud = nil }
         }
     }
     private func scheduleHUDClear(_ delay: Double) {
@@ -1703,7 +1754,7 @@ struct Cinema: View {
         hudTask = Task {
             do { try await Task.sleep(for: .seconds(delay)) } catch { return }
             guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.2)) { hud = nil }
+            if canAnimate { withAnimation(.easeOut(duration: 0.2)) { hud = nil } } else { hud = nil }
         }
     }
     private func rateText(_ value: Float) -> String { String(format: "%g×", Double(value)) }
@@ -1719,6 +1770,7 @@ struct Cinema: View {
     }
     private func togglePlayback() {
         engine.toggle()
+        Haptics.impact(.light)
         flashHUD(HUDMessage(symbol: engine.paused ? "pause.fill" : "play.fill", text: engine.paused ? "已暂停" : "继续播放"), delay: 0.65)
         resetTimer()
     }
@@ -1740,7 +1792,7 @@ struct Cinema: View {
         choose(next.number)
     }
     private func toggleFill() {
-        withAnimation(.smooth) { fill.toggle() }
+        if canAnimate { withAnimation(.smooth) { fill.toggle() } } else { fill.toggle() }
         updateShowPrefs { $0.fill = fill }
         flashHUD(HUDMessage(symbol: "rectangle", text: fill ? "画面填充" : "适应屏幕", detail: "本剧后续集数沿用此设置"), delay: 0.75)
         resetTimer()
@@ -2083,7 +2135,7 @@ struct Cinema: View {
             let line = session.lines.first(where: { $0.id == target })
             pendingLine = ""
             panelError = ""
-            withAnimation(.snappy(duration: 0.28)) { panel = nil }
+            if canAnimate { withAnimation(.snappy(duration: 0.28)) { panel = nil } } else { panel = nil }
             let detail: String = line.map { "\($0.site.name) · \($0.drive)" } ?? ""
             flashHUD(HUDMessage(symbol: "checkmark.circle.fill", text: "已切换线路", detail: detail), delay: 0.9)
             resetTimer()
@@ -2131,10 +2183,11 @@ struct Cinema: View {
     }
 
     @ViewBuilder private var textLayers: some View {
-        SubtitleOverlay(cues: engine.subtitleCues, time: engine.elapsed, active: engine.selectedSubtitle >= 0, style: subtitleStyle, bottomInset: visible ? 108 : 34)
+        SubtitleOverlay(cues: engine.subtitleCues, time: engine.elapsed, active: engine.selectedSubtitle >= 0, style: subtitleStyle, bottomInset: visible ? subtitleLift : 34)
             .allowsHitTesting(false)
-        DanmakuOverlay(comments: extras.danmaku, time: engine.elapsed, active: danmakuOn, topInset: 58)
-        OnlineSubtitleOverlay(cues: extras.onlineSubs, time: engine.elapsed, active: onlineSubtitleOn, style: subtitleStyle, bottomInset: visible ? 108 : 34)
+        DanmakuOverlay(comments: extras.danmaku, time: engine.elapsed, playing: !engine.paused,
+                       rate: Double(engine.rate), active: danmakuOn, topInset: 58, style: danmakuStyle)
+        OnlineSubtitleOverlay(cues: extras.onlineSubs, time: engine.elapsed, active: onlineSubtitleOn, style: subtitleStyle, bottomInset: visible ? subtitleLift : 34)
     }
     private func content(_ size: CGSize) -> some View {
         ZStack(alignment: .topLeading) {
@@ -2186,7 +2239,7 @@ struct Cinema: View {
                 .padding(.horizontal, panelPlacement == "right" ? 12 : 16)
                 .padding(.top, panelPlacement == "right" ? 12 : 10)
                 .padding(.bottom, panelPlacement == "right" ? 12 : (panel == .episodes ? 0 : 10))
-                .transition(.opacity)
+                .transition(.move(edge: panelPlacement == "right" ? .trailing : .bottom).combined(with: .opacity))
                 .zIndex(5)
             }
             if engine.buffering && engine.problem == nil && panel == nil {
@@ -2202,13 +2255,13 @@ struct Cinema: View {
                     .allowsHitTesting(false).transition(.opacity).zIndex(8)
             }
         }
-        .animation(.easeInOut(duration: 0.22), value: engine.buffering)
-        .animation(.smooth(duration: 0.26), value: engine.problem)
-        .animation(.smooth(duration: 0.26), value: engine.episode)
-        .animation(.smooth(duration: 0.24), value: engine.paused)
-        .animation(.smooth(duration: 0.24), value: engine.active)
-        .animation(.smooth(duration: 0.24), value: engine.rate)
-        .animation(.smooth(duration: 0.34), value: visible)
+        .animation(canAnimate ? .easeInOut(duration: 0.22) : nil, value: engine.buffering)
+        .animation(canAnimate ? .smooth(duration: 0.26) : nil, value: engine.problem)
+        .animation(canAnimate ? .smooth(duration: 0.26) : nil, value: engine.episode)
+        .animation(canAnimate ? .smooth(duration: 0.24) : nil, value: engine.paused)
+        .animation(canAnimate ? .smooth(duration: 0.24) : nil, value: engine.active)
+        .animation(canAnimate ? .smooth(duration: 0.24) : nil, value: engine.rate)
+        .animation(canAnimate ? .smooth(duration: 0.34) : nil, value: visible)
         .task(id: engine.episode) {
             // 有 TMDB 逐集剧照就用剧照；没有的集回退整剧背景/海报。只预热当前集前后几张，滑动顺滑不卡。
             let eps = session.episodes
@@ -2318,8 +2371,10 @@ struct Cinema: View {
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 10) {
-                    if panel == .subtitleStyle {
-                        Button { withAnimation(.snappy) { panel = .settings } } label: {
+                    if panel == .subtitleStyle || panel == .danmakuStyle {
+                        Button {
+                            if canAnimate { withAnimation(.snappy(duration: 0.26)) { panel = .settings } } else { panel = .settings }
+                        } label: {
                             Label("设置", systemImage: "chevron.left").font(.footnote.bold()).foregroundStyle(.white.opacity(0.82))
                                 .padding(.horizontal, 10).frame(height: 30).glass(10)
                         }.buttonStyle(Press())
@@ -2336,6 +2391,7 @@ struct Cinema: View {
             .padding(.horizontal, 18).padding(.top, 10).padding(.bottom, 12)
             .frame(maxWidth: panelPlacement == "right" ? 430 : 980, alignment: .leading)
             .glass(22)
+            .animation(canAnimate ? .snappy(duration: 0.26) : nil, value: panel)
         }
     }
     @ViewBuilder private var panelContent: some View {
@@ -2354,6 +2410,8 @@ struct Cinema: View {
             subtitlesPanel
         case .danmaku:
             danmakuPanel
+        case .danmakuStyle:
+            danmakuStylePanel
         case .skip:
             skipPanel
         case .settings:
@@ -2367,7 +2425,7 @@ struct Cinema: View {
     private var episodesPanel: some View {
         let side = panelPlacement == "right"
         let cardWidth: CGFloat = side ? 246 : 184
-        let cardHeight = cardWidth * 0.5625 + 92
+        let cardHeight = cardWidth * 0.5625 + 68
         return ScrollViewReader { reader in
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 6) {
@@ -2383,7 +2441,9 @@ struct Cinema: View {
                 // 打开选集 / 切集后自动定位到当前播放集（靠左，不让它居中），不从第一集开始。
                 try? await Task.sleep(for: .milliseconds(60))
                 guard !Task.isCancelled else { return }
-                withAnimation(.easeInOut(duration: 0.22)) {
+                if canAnimate {
+                    withAnimation(.easeInOut(duration: 0.22)) { reader.scrollTo(engine.episode, anchor: .leading) }
+                } else {
                     reader.scrollTo(engine.episode, anchor: .leading)
                 }
             }
@@ -2402,8 +2462,8 @@ struct Cinema: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(fullName).font(.system(size: 12.5, weight: .bold))
                     .foregroundStyle(selected ? Color.rose : .white)
-                    .lineLimit(2).multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .lineLimit(1).truncationMode(.tail).multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, minHeight: 16, alignment: .leading)
                 Text(overview.isEmpty ? "TMDB 暂无本集简介" : overview)
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.white.opacity(overview.isEmpty ? 0.42 : 0.72))
@@ -2452,11 +2512,12 @@ struct Cinema: View {
                             panelError = ""
                             failedLineID = ""
                             let first = group.lines.first { $0.id == engine.active } ?? group.lines.first
-                            withAnimation(.snappy(duration: 0.22)) {
+                            let pick = {
                                 sheetSite = group.site.id
                                 sheetDrive = first?.drive ?? ""
                                 sheetKind = first.map { lineKindName($0) } ?? ""
                             }
+                            if canAnimate { withAnimation(.snappy(duration: 0.22)) { pick() } } else { pick() }
                         } label: {
                             sourceImageCard(selected: selected, title: group.site.name,
                                             subtitle: "\(episodeCount(group.lines)) 集 · \(group.lines.count) 条线路",
@@ -2469,10 +2530,11 @@ struct Cinema: View {
                         let selected = sheetDrive == bucket.name
                         Button {
                             let first = bucket.lines.first
-                            withAnimation(.snappy(duration: 0.2)) {
+                            let pick = {
                                 sheetDrive = bucket.name
                                 sheetKind = first.map { lineKindName($0) } ?? ""
                             }
+                            if canAnimate { withAnimation(.snappy(duration: 0.2)) { pick() } } else { pick() }
                         } label: {
                             sourceImageCard(selected: selected, title: bucket.name,
                                             subtitle: "\(episodeCount(bucket.lines)) 集 · \(bucket.lines.count) 条",
@@ -2659,7 +2721,14 @@ struct Cinema: View {
                     }
                     Spacer(minLength: 6)
                     Button {
+                        if canAnimate { withAnimation(.snappy(duration: 0.28)) { panel = .danmakuStyle } } else { panel = .danmakuStyle }
+                    } label: {
+                        Label("弹幕设置", systemImage: "slider.horizontal.3").font(.system(size: 11.5, weight: .bold))
+                            .padding(.horizontal, 10).frame(height: 30).glass(11)
+                    }.buttonStyle(Press())
+                    Button {
                         danmakuOn.toggle(); danmuPreferred = danmakuOn
+                        Haptics.selection()
                         updateShowPrefs { $0.danmakuOn = danmakuOn }
                         flashHUD(HUDMessage(symbol: "text.bubble", text: danmakuOn ? "弹幕已开启" : "弹幕已关闭", detail: "本剧后续集数沿用此设置"), delay: 0.9)
                     } label: {
@@ -2717,6 +2786,75 @@ struct Cinema: View {
             }.padding(.vertical, 2)
         }
     }
+    /// build19：弹幕专属二级设置面板（从弹幕面板进入，和字幕设置并列，不再把一堆选项塞进全屏设置）。
+    private var danmakuStylePanel: some View {
+        FitHeightScroll(maxHeight: panelPlacement == "right" ? 520 : 292) {
+            VStack(alignment: .leading, spacing: 11) {
+                settingSection("字号") {
+                    HStack(spacing: 10) {
+                        Slider(value: $danmakuScale, in: 0.75...1.8, step: 0.05).tint(Color.rose)
+                        Text("\(Int((danmakuScale * 100).rounded()))%")
+                            .font(.system(size: 11.5, weight: .bold)).monospacedDigit()
+                            .foregroundStyle(.white.opacity(0.76)).frame(width: 44, alignment: .trailing)
+                    }.frame(height: 28)
+                }
+                settingSection("不透明度") {
+                    HStack(spacing: 10) {
+                        Slider(value: $danmakuOpacity, in: 0.2...1.0, step: 0.05).tint(Color.rose)
+                        Text("\(Int((danmakuOpacity * 100).rounded()))%")
+                            .font(.system(size: 11.5, weight: .bold)).monospacedDigit()
+                            .foregroundStyle(.white.opacity(0.76)).frame(width: 44, alignment: .trailing)
+                    }.frame(height: 28)
+                }
+                settingSection("滚动速度") {
+                    settingChips([("slow", "慢"), ("standard", "标准"), ("fast", "快")], selected: danmakuSpeed) { danmakuSpeed = $0 }
+                }
+                settingSection("显示区域") {
+                    settingChips([("third", "1/3 屏"), ("half", "1/2 屏"), ("twoThirds", "2/3 屏"), ("full", "全屏")], selected: danmakuArea) { danmakuArea = $0 }
+                }
+                settingSection("同屏密度") {
+                    settingChips([("low", "少"), ("standard", "标准"), ("high", "多")], selected: danmakuDensity) { danmakuDensity = $0 }
+                }
+                settingSection("显示类型") {
+                    HStack(spacing: 6) {
+                        hudToggle("滚动", $danmakuAllowScroll, "arrow.right")
+                        hudToggle("顶部", $danmakuAllowTop, "arrow.up.to.line")
+                        hudToggle("底部", $danmakuAllowBottom, "arrow.down.to.line")
+                    }
+                }
+                settingSection("弹幕颜色") {
+                    settingChips([("original", "原彩色"), ("white", "统一白色")], selected: danmakuColorMode) { danmakuColorMode = $0 }
+                }
+                settingSection("描边") {
+                    settingChips([("on", "保留描边"), ("off", "取消描边")], selected: danmakuStroke ? "on" : "off") { danmakuStroke = $0 == "on" }
+                }
+                HStack(spacing: 10) {
+                    Text("弹幕样式自动记住，对所有剧集和猫源弹幕生效。")
+                        .font(.caption2).foregroundStyle(.white.opacity(0.56)).lineLimit(2)
+                    Spacer(minLength: 6)
+                    Button {
+                        if canAnimate { withAnimation(.snappy) { resetDanmakuStyle() } } else { resetDanmakuStyle() }
+                        flashHUD(HUDMessage(symbol: "arrow.counterclockwise", text: "弹幕样式已恢复默认"), delay: 0.8)
+                    } label: {
+                        Label("恢复默认", systemImage: "arrow.counterclockwise").font(.system(size: 11.5, weight: .bold))
+                            .padding(.horizontal, 10).frame(height: 30).glass(10)
+                    }.buttonStyle(Press())
+                }
+            }
+        }
+    }
+    private func resetDanmakuStyle() {
+        danmakuScale = 1.0
+        danmakuOpacity = 1.0
+        danmakuSpeed = "standard"
+        danmakuArea = "half"
+        danmakuDensity = "standard"
+        danmakuAllowScroll = true
+        danmakuAllowTop = true
+        danmakuAllowBottom = true
+        danmakuColorMode = "original"
+        danmakuStroke = true
+    }
     private var panelErrorView: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(panelError).font(.footnote).foregroundStyle(.white.opacity(0.9)).lineLimit(2)
@@ -2740,7 +2878,7 @@ struct Cinema: View {
                                 Button(rateText(value)) {
                                     engine.setRate(value)
                                     updateShowPrefs { $0.rate = value }
-                                    withAnimation(.snappy(duration: 0.25)) { panel = nil }
+                                    clearPanel()
                                     flashHUD(HUDMessage(symbol: "speedometer", text: "播放速度 \(rateText(value))", detail: "本剧后续集数沿用此倍速"), delay: 0.8)
                                     resetTimer()
                                 }.font(.subheadline.bold()).padding(.horizontal, 13).frame(height: 36).panel(12, selected: engine.rate == value).buttonStyle(Press())
@@ -3012,7 +3150,9 @@ struct Cinema: View {
                     }
                 }
                 settingSection("字幕") {
-                    Button { withAnimation(.snappy) { panel = .subtitleStyle } } label: {
+                    Button {
+                        if canAnimate { withAnimation(.snappy) { panel = .subtitleStyle } } else { panel = .subtitleStyle }
+                    } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "captions.bubble").font(.system(size: 12, weight: .bold))
                             Text("字幕设置").font(.system(size: 12.5, weight: .bold))
@@ -3061,7 +3201,13 @@ struct Cinema: View {
                 }
                 settingSection("字幕位置（快捷）") {
                     settingChips([("bottom", "底部默认"), ("middle", "画面居中"), ("top", "画面上方")], selected: subtitleVerticalPreset) { value in
-                        withAnimation(.snappy) {
+                        if canAnimate { withAnimation(.snappy) {
+                            switch value {
+                            case "bottom": subtitleShiftY = 0
+                            case "middle": subtitleShiftY = -190
+                            default: subtitleShiftY = -360
+                            }
+                        } } else {
                             switch value {
                             case "bottom": subtitleShiftY = 0
                             case "middle": subtitleShiftY = -190
@@ -3076,7 +3222,9 @@ struct Cinema: View {
                         nudgeButton("下移", "arrow.down", dx: 0, dy: 20)
                         nudgeButton("左移", "arrow.left", dx: -24, dy: 0)
                         nudgeButton("右移", "arrow.right", dx: 24, dy: 0)
-                        Button { withAnimation(.snappy) { subtitleShiftX = 0; subtitleShiftY = 0 } } label: {
+                        Button {
+                            if canAnimate { withAnimation(.snappy) { subtitleShiftX = 0; subtitleShiftY = 0 } } else { subtitleShiftX = 0; subtitleShiftY = 0 }
+                        } label: {
                             Text("重置").font(.system(size: 12, weight: .bold)).lineLimit(1)
                                 .padding(.horizontal, 10).frame(height: 30).glass(10)
                         }.buttonStyle(Press())
@@ -3096,10 +3244,11 @@ struct Cinema: View {
     }
     private func nudgeButton(_ title: String, _ symbol: String, dx: Double, dy: Double) -> some View {
         Button {
-            withAnimation(.snappy) {
+            let apply = {
                 subtitleShiftX = min(360, max(-360, subtitleShiftX + dx))
                 subtitleShiftY = min(360, max(-360, subtitleShiftY + dy))
             }
+            if canAnimate { withAnimation(.snappy) { apply() } } else { apply() }
         } label: {
             HStack(spacing: 3) {
                 Image(systemName: symbol).font(.system(size: 10, weight: .bold))

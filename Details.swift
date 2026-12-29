@@ -1,5 +1,10 @@
 import SwiftUI
 
+private struct DetailScrollOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
 struct SiteGroup: Identifiable {
     let site: Site
     var lines: [Line]
@@ -87,6 +92,8 @@ struct Details: View {
     @ObservedObject var cat: Subscription
     let back: () -> Void
     let push: (Page) -> Void
+    var heroNS: Namespace.ID? = nil
+    var heroID: String? = nil
     @State private var enriched: Series? = nil
     @State private var catMeta = CatMeta()
     @State private var lines: [Line] = []
@@ -107,7 +114,11 @@ struct Details: View {
     @State private var episodeJump: Int? = nil
     @State private var activeRange: Int? = nil
     @State private var locateToken = 0
+    @State private var heroScroll: CGFloat = 0
+    @State private var heroEntered = false
     @AppStorage("disk") var disk = "智能"
+    @AppStorage("animDetailParallax") private var detailParallax = true
+    @AppStorage("animHero") private var animHero = true
 
     var show: Series {
         var value = enriched ?? seed
@@ -227,14 +238,27 @@ struct Details: View {
                     episodesSection.id("episodes")
                     castSection
                     linksRow
-                }.padding(.bottom, 60)
-            }.ignoresSafeArea(edges: .top)
+                }
+                .padding(.bottom, 60)
+                .background(GeometryReader { proxy in
+                    Color.clear.preference(key: DetailScrollOffsetKey.self, value: proxy.frame(in: .named("detailScroll")).minY)
+                })
+            }
+            .coordinateSpace(name: "detailScroll")
+            .ignoresSafeArea(edges: .top)
+            .onPreferenceChange(DetailScrollOffsetKey.self) { value in
+                if abs(value - heroScroll) > 0.4 { heroScroll = value }
+            }
             .onChange(of: locateToken) { _, _ in
                 // 「定位」只把页面滚到剧集区并把当前播放集靠左摆出来，不触发播放。
                 withAnimation(.snappy) { proxy.scrollTo("episodes", anchor: .top) }
             }
         }
         .overlay(alignment: .top) { topBar }
+        .onAppear {
+            guard animHero, !heroEntered else { return }
+            withAnimation(.smooth(duration: 0.45)) { heroEntered = true }
+        }
         .task(id: sourceKey) { await load() }
         .sheet(isPresented: $showSourcePicker) {
             SourcePickerSheet(groups: siteGroups, currentSite: selectedSite, currentLine: selectedLine) { siteID, line in
@@ -280,6 +304,14 @@ struct Details: View {
             }.buttonStyle(Press())
         }
         .padding(.horizontal, 16).padding(.top, 8)
+        .background(Color.wine.opacity(topBarOpacity).ignoresSafeArea(edges: .top))
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Color.hairline).frame(height: 0.6).opacity(topBarOpacity)
+        }
+    }
+    private var topBarOpacity: Double {
+        guard detailParallax else { return 0 }
+        return Double(min(1, max(0, (-heroScroll - 24) / 100)))
     }
     private var sourceButtonTitle: String {
         guard let line = currentLine else { return "选择源" }
@@ -291,9 +323,7 @@ struct Details: View {
         return ZStack(alignment: .bottom) {
             // 全屏铺满：直接用 2:3 海报铺满整块头图（没有海报才退回背景图），不再缩成小框加白边。
             // 2:3 海报和这块竖长头图比例接近，人物完整不会被裁成只露头发/胳膊。
-            Artwork(url: show.poster ?? show.backdrop, fallback: show.backdrop)
-                .frame(width: width, height: height)
-                .clipped()
+            heroPoster(width: width, height: height)
             LinearGradient(stops: colorScheme == .light ? [
                 .init(color: .black.opacity(0.26), location: 0),
                 .init(color: .clear, location: 0.22),
@@ -342,6 +372,22 @@ struct Details: View {
         }
         .frame(width: width, height: height)
         .clipped()
+    }
+    @ViewBuilder private func heroPoster(width: CGFloat, height: CGFloat) -> some View {
+        let pull = detailParallax ? max(0, heroScroll) : 0
+        let lag = detailParallax ? -min(0, heroScroll) * 0.22 : 0
+        let base = Artwork(url: show.poster ?? show.backdrop, fallback: show.backdrop)
+            .frame(width: width, height: height)
+            .scaleEffect(detailParallax ? 1 + min(pull / 900, 0.14) : 1, anchor: .bottom)
+            .offset(y: lag)
+            .clipped()
+        if animHero, let ns = heroNS, let id = heroID {
+            base.matchedGeometryEffect(id: id, in: ns)
+        } else {
+            base
+                .scaleEffect(animHero && !heroEntered ? 1.06 : 1, anchor: .center)
+                .opacity(animHero && !heroEntered ? 0.86 : 1)
+        }
     }
     private func locateCurrent() {
         // 只定位不播放：滚到剧集区，并让分集条把当前播放集摆到最左边。
