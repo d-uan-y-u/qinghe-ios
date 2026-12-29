@@ -1,0 +1,55 @@
+name: Build Qinghe IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 120
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Show Xcode
+        run: xcodebuild -version; sw_vers
+
+      - name: Restore NodeMobile binary
+        run: |
+          set -euo pipefail
+          BIN="NodeMobile.xcframework/ios-arm64/NodeMobile.framework/NodeMobile"
+          if [ ! -f "$BIN" ] && [ -f "$BIN.gz" ]; then gunzip -c "$BIN.gz" > "$BIN"; chmod +x "$BIN"; fi
+          test -f "$BIN"
+
+      - name: Build unsigned app
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project Qinghe.xcodeproj \
+            -scheme Qinghe \
+            -sdk iphoneos \
+            -configuration Release \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+          APP="$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -1)"
+          test -n "$APP"
+          test -x "$APP/Qinghe"
+          rm -rf Payload && mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qry Qinghe-1.1.0-build17-unsigned.ipa Payload
+          ls -l Qinghe-1.1.0-build17-unsigned.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Qinghe-1.1.0-build17-unsigned-ipa
+          path: Qinghe-1.1.0-build17-unsigned.ipa
+
