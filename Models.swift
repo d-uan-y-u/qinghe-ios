@@ -215,6 +215,8 @@ struct Line: Identifiable, Hashable {
     var art: URL?
     var direct = false
     var infos: [Int: LinkInfo] = [:]
+    /// 浏览器嗅探出的直链需要的请求头（Referer / User-Agent 等）。
+    var headers: [String: String] = [:]
     var id: String { site.id + "|" + flag }
     var quality: String {
         let value = flag.uppercased()

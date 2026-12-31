@@ -190,6 +190,8 @@ struct PlaybackSession: Identifiable {
     var lines: [Line]
     var start: Int
     var preferred: String
+    /// 浏览器嗅探的临时播放：不写入「继续观看」和播放进度历史。
+    var recordHistory: Bool = true
     var episodes: [Episode] { playableEpisodes(show, lines) }
 }
 
@@ -1684,7 +1686,7 @@ struct Cinema: View {
     private func choose(_ number: Int, line: String? = nil) {
         Haptics.selection()
         let keep = number == engine.episode
-        let position = keep ? engine.elapsed : library.position(session.show, number)
+        let position = keep ? engine.elapsed : (session.recordHistory ? library.position(session.show, number) : 0)
         pendingLine = ""
         engine.select(number, lines: session.lines, prefer: line ?? engine.active, position: position, automatic: false)
         clear()
@@ -2161,7 +2163,9 @@ struct Cinema: View {
         let transport = engine
         let shelf = library
         let auto = autoplay
+        let recordsHistory = session.recordHistory
         transport.configure(api: api, save: { number, time, length, line in
+            guard recordsHistory else { return }
             let ep = episodes.first { $0.number == number } ?? show.episode(number)
             shelf.remember(Watch(show: show, episode: ep, seconds: time, duration: length, source: line))
         }, end: { [weak transport] number in
@@ -2179,7 +2183,8 @@ struct Cinema: View {
                 reveal()
             }
         })
-        transport.select(session.start, lines: session.lines, prefer: session.preferred, position: library.position(session.show, session.start), automatic: false)
+        let startPosition = session.recordHistory ? library.position(session.show, session.start) : 0
+        transport.select(session.start, lines: session.lines, prefer: session.preferred, position: startPosition, automatic: false)
     }
 
     @ViewBuilder private var textLayers: some View {

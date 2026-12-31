@@ -166,6 +166,7 @@ struct HomePoster: View {
 struct LibraryView: View {
     @StateObject var library = Shelf()
     @StateObject var cat = Subscription()
+    @StateObject var browser = BrowserModel()
     @Environment(\.scenePhase) private var scenePhase
     @State var stack: [Page] = UserDefaults.standard.bool(forKey: "started") ? [] : [.setup]
     @State var tab = 0
@@ -215,8 +216,8 @@ struct LibraryView: View {
     @Namespace private var heroNS
     @State private var heroFlightKey: String? = nil
     @State private var heroFlightShowID: String? = nil
-    let tabs = ["首页", "发现", "搜索", "我的"]
-    let symbols = ["house", "safari", "magnifyingglass", "person"]
+    let tabs = ["首页", "发现", "浏览", "搜索", "我的"]
+    let symbols = ["house", "safari", "globe", "magnifyingglass", "person"]
     var enabled: [Site] { cat.sites.filter { !library.data.disabled.contains($0.id) } }
     var homeTaskKey: String {
         "douban|\(homePinnedCategory)|\(retry)"
@@ -230,16 +231,21 @@ struct LibraryView: View {
                     .opacity(tab == 0 ? 1 : 0)
                     .allowsHitTesting(tab == 0)
                     .accessibilityHidden(tab != 0)
-                if tab != 0 {
+                browserPage
+                    .opacity(tab == 2 ? 1 : 0)
+                    .allowsHitTesting(tab == 2)
+                    .accessibilityHidden(tab != 2)
+                    .zIndex(1)
+                if tab != 0 && tab != 2 {
                     otherRoot
                         .transition(.opacity)
-                        .zIndex(1)
+                        .zIndex(2)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .modifier(BackEdges(active: tab != 0 && stack.isEmpty, back: back))
+            .modifier(BackEdges(active: tab != 0 && tab != 2 && stack.isEmpty, back: back))
                 .allowsHitTesting(stack.isEmpty).accessibilityHidden(!stack.isEmpty)
-            if stack.isEmpty { tabBar.transition(.opacity) }
+            if stack.isEmpty && tab != 2 { tabBar.transition(.opacity) }
             if let page = stack.last {
                 destination(page).id(page).frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(LinearGradient(colors: [.wine, Color.canvas], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
@@ -270,6 +276,9 @@ struct LibraryView: View {
         .onChange(of: scenePhase) { _, state in
             guard state == .active else { return }
             Task { await cat.appBecameActive() }
+        }
+        .onChange(of: tab) { _, value in
+            if value != 2 { browser.pauseWebMedia() }
         }
         .task(id: homeTaskKey) { await loadHome() }
         .alert("Qinghe映", isPresented: Binding(get: { library.error != nil }, set: { if !$0 { library.error = nil } })) {
@@ -322,17 +331,22 @@ struct LibraryView: View {
             ], startPoint: .top, endPoint: .bottom)
         }
     }
+    @ViewBuilder private var browserPage: some View {
+        BrowserPage(model: browser, library: library, isActive: tab == 2 && stack.isEmpty, exitToHome: { select(0) })
+    }
     @ViewBuilder var root: some View {
-        switch tab {        case 0: home
+        switch tab {
+        case 0: home
         case 1: discover
-        case 2: search
+        case 2: browserPage
+        case 3: search
         default: profile
         }
     }
     @ViewBuilder var otherRoot: some View {
         switch tab {
         case 1: discover
-        case 2: search
+        case 3: search
         default: profile
         }
     }

@@ -938,7 +938,7 @@ struct CatAPI {
         func directStream() -> Stream? {
             guard let url = URL.remote(key), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
             let label = info?.quality ?? line.quality
-            return Stream(sources: [StreamSource(url: url, headers: [:], label: label)], quality: label, info: info)
+            return Stream(sources: [StreamSource(url: url, headers: line.headers, label: label)], quality: label, info: info)
         }
         if line.direct, let stream = directStream() { return stream }
         var choices: [ResolveChoice] = []
