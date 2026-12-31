@@ -218,6 +218,27 @@ struct Line: Identifiable, Hashable {
     /// 浏览器嗅探出的直链需要的请求头（Referer / User-Agent 等）。
     var headers: [String: String] = [:]
     var id: String { site.id + "|" + flag }
+    /// 猫源接口 vod_play_from 里的原始选项名（例如「百度」「百度无限」「夸克」），不再折叠成网盘类型。
+    var optionTitle: String {
+        let name = flag.trimmed
+        if !name.isEmpty { return name }
+        let fallback = drive.trimmed
+        return fallback.isEmpty ? "线路" : fallback
+    }
+    func optionDetail(episode: Int? = nil) -> String {
+        var pieces: [String] = []
+        let title = optionTitle
+        if !drive.trimmed.isEmpty, drive.trimmed != title { pieces.append(drive.trimmed) }
+        let info = episode.flatMap { infos[$0] }
+        let q = (info?.quality ?? quality).trimmed
+        if !q.isEmpty, q != title { pieces.append(q) }
+        if let size = info?.size?.trimmed, !size.isEmpty, size != title { pieces.append(size) }
+        if let info {
+            let extras = info.tags.filter { !["4K", "1080P", "720P"].contains($0) && $0 != q && $0 != title }
+            pieces.append(contentsOf: extras.prefix(2))
+        }
+        return pieces.joined(separator: " · ")
+    }
     var quality: String {
         let value = flag.uppercased()
         if value.contains("2160") || value.contains("4K") { return "4K" }

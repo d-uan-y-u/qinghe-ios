@@ -1,5 +1,7 @@
 import Foundation
 import SwiftUI
+import UIKit
+import CoreText
 
 // MARK: - 在线弹幕 / 在线字幕（B站公开接口 + 弹弹play 兼容服务 + OpenSubtitles 开放 API）
 
@@ -1035,21 +1037,29 @@ enum OnlineSubtitleProvider: String, CaseIterable, Identifiable {
     }
 }
 
-// MARK: - 弹幕渲染层（独立 60fps 时间锚点 + Canvas 绘制，不带动整个播放器刷新）
+// MARK: - 弹幕渲染层（独立 CADisplayLink + CoreText 直绘 + 分道防碰撞，不带动播放器刷新）
 struct DanmakuStyleValue: Equatable {
     var scale: CGFloat = 1
     var opacity: Double = 1
     var duration: Double = 8.5
-    var area: CGFloat = 0.55
-    var maxCount: Int = 42
+    var area: CGFloat = 0.67
+    var maxCount: Int = 90
     var allowScroll = true
     var allowTop = true
     var allowBottom = true
     var colorMode = "original"
     var stroke = true
+    var strokePercent: Double = 8
+    var weight = "semibold"
+    var customColor = "white"
+    var verticalOffset: CGFloat = 0
+    var background = false
+    var blockKeywords = ""
+    var mergeDuplicates = false
+    var fixedDuration: Double = 4.0
 }
 
-struct DanmakuOverlay: View {
+struct DanmakuOverlay: UIViewRepresentable {
     let comments: [DanmakuItem]
     let time: Double
     let playing: Bool
@@ -1058,158 +1068,398 @@ struct DanmakuOverlay: View {
     let topInset: CGFloat
     let style: DanmakuStyleValue
 
-    @State private var anchorTime: Double = 0
-    @State private var anchorDate: Date = Date()
-
-    var body: some View {
-        stage
-            .allowsHitTesting(false)
-            .onAppear { reanchor(time) }
-            .onChange(of: time) { _, value in timeChanged(value) }
-            .onChange(of: playing) { wasPlaying, _ in playingChanged(wasPlaying) }
-            .onChange(of: rate) { oldRate, _ in rateChanged(oldRate) }
-            .onChange(of: active) { _, on in
-                if on { reanchor(time) }
-            }
+    func makeUIView(context: Context) -> DanmakuCanvasView {
+        let view = DanmakuCanvasView()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        view.isOpaque = false
+        view.contentMode = .redraw
+        view.update(comments: comments, time: time, playing: playing, rate: rate, active: active, topInset: topInset, style: style)
+        return view
     }
 
-    private var stage: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !active || comments.isEmpty)) { timeline in
-            let current = playbackTime(at: timeline.date)
-            Canvas { context, size in
-                draw(in: &context, size: size, at: current)
-            }
-        }
+    func updateUIView(_ uiView: DanmakuCanvasView, context: Context) {
+        uiView.update(comments: comments, time: time, playing: playing, rate: rate, active: active, topInset: topInset, style: style)
     }
 
-    private func reanchor(_ value: Double) {
-        anchorTime = value
-        anchorDate = Date()
+}
+
+final class DanmakuCanvasView: UIView {
+    private struct PreparedComment {
+        let item: DanmakuItem
+        let start: Double
+        let end: Double
+        let fixed: Bool
+        let topFixed: Bool
+        let lane: Int
+        let y: CGFloat
+        let width: CGFloat
+        let travel: CGFloat
     }
 
-    private func advanced(from start: Double, at date: Date, to now: Date, moving: Bool, speed: Double) -> Double {
-        guard moving else { return start }
-        let dt: Double = max(0, now.timeIntervalSince(date))
-        let factor: Double = max(0.1, speed)
-        return start + dt * factor
+    private struct RenderedLine {
+        let line: CTLine
+        let width: CGFloat
+        let ascent: CGFloat
+        let descent: CGFloat
     }
 
-    private func timeChanged(_ value: Double) {
+    private var comments: [DanmakuItem] = []
+    private var style = DanmakuStyleValue()
+    private var topInset: CGFloat = 58
+    private var active = false
+    private var playing = false
+    private var rate: Double = 1
+    private var anchorTime: Double = 0
+    private var anchorDate = Date()
+    private var link: CADisplayLink?
+
+    private var commentsKey = ""
+    private var prepared: [PreparedComment] = []
+    private var preparedKey = ""
+    private var preparedSize = CGSize.zero
+    private var lineCache: [Int: RenderedLine] = [:]
+    private var lineCacheKey = ""
+
+    private func signature(_ list: [DanmakuItem]) -> String {
+        guard let first = list.first, let last = list.last else { return "0" }
+        return "\(list.count)|\(first.id)|\(first.time)|\(last.id)|\(last.time)|\(last.text.count)|\(last.text.hashValue)"
+    }
+
+    func update(comments newComments: [DanmakuItem], time: Double, playing newPlaying: Bool,
+                rate newRate: Double, active newActive: Bool, topInset newTop: CGFloat, style newStyle: DanmakuStyleValue) {
         let now = Date()
-        let predicted = playbackTime(at: now)
-        if !playing {
-            reanchor(value)
-            return
+        let wasActive = active
+        let activityChanged = newActive != wasActive
+        let sig = signature(newComments)
+        let commentsChanged = sig != commentsKey
+        if commentsChanged {
+            commentsKey = sig
+            comments = newComments
+            preparedKey = ""
+            lineCache.removeAll()
+            lineCacheKey = ""
         }
-        let error: Double = value - predicted
-        if abs(error) > 0.8 {
-            reanchor(value)
-        } else if abs(error) > 0.015 {
-            // 平滑纠偏：只拉回 30% 误差，避免低频时钟更新造成肉眼可见跳动。
-            anchorTime = predicted + error * 0.3
+        let oldStyle = style
+        let styleChanged = newStyle != oldStyle
+        if styleChanged {
+            if newStyle.scale != oldStyle.scale || newStyle.stroke != oldStyle.stroke || newStyle.strokePercent != oldStyle.strokePercent
+                || newStyle.weight != oldStyle.weight || newStyle.colorMode != oldStyle.colorMode
+                || newStyle.customColor != oldStyle.customColor || newStyle.opacity != oldStyle.opacity {
+                lineCache.removeAll()
+                lineCacheKey = ""
+            }
+            style = newStyle
+        }
+        if topInset != newTop {
+            topInset = newTop
+            preparedKey = ""
+        }
+        if newActive && !active {
+            anchorTime = time
             anchorDate = now
         }
+        if newPlaying != playing {
+            if newPlaying {
+                anchorTime = time
+                anchorDate = now
+                playing = true
+            } else {
+                anchorTime = playbackTime(at: now)
+                anchorDate = now
+                playing = false
+            }
+        }
+        if abs(newRate - rate) > 0.0001 {
+            let predicted = playbackTime(at: now)
+            anchorTime = predicted
+            anchorDate = now
+            rate = max(0.1, newRate)
+        }
+        active = newActive
+        if active {
+            if !playing {
+                anchorTime = time
+                anchorDate = now
+            } else {
+                let predicted = playbackTime(at: now)
+                let error = time - predicted
+                if abs(error) > 0.8 {
+                    anchorTime = time
+                    anchorDate = now
+                } else if abs(error) > 0.015 {
+                    anchorTime = predicted + error * 0.3
+                    anchorDate = now
+                }
+            }
+        } else {
+            anchorTime = time
+            anchorDate = now
+        }
+        syncDisplayLink()
+        if commentsChanged || styleChanged || activityChanged { setNeedsDisplay() }
     }
 
-    private func playingChanged(_ wasPlaying: Bool) {
-        let now = Date()
-        anchorTime = advanced(from: anchorTime, at: anchorDate, to: now, moving: wasPlaying, speed: rate)
-        anchorDate = now
+    private func syncDisplayLink() {
+        if active && playing && !comments.isEmpty && window != nil {
+            if link == nil {
+                let value = CADisplayLink(target: self, selector: #selector(tick))
+                value.preferredFramesPerSecond = 60
+                value.add(to: .main, forMode: .common)
+                link = value
+            }
+            link?.isPaused = false
+        } else {
+            link?.isPaused = true
+            if active && !comments.isEmpty { setNeedsDisplay() }
+        }
     }
 
-    private func rateChanged(_ oldRate: Double) {
-        let now = Date()
-        let oldSpeed = max(0.1, oldRate)
-        anchorTime = advanced(from: anchorTime, at: anchorDate, to: now, moving: playing, speed: oldSpeed)
-        anchorDate = now
+    @objc private func tick() {
+        if active && playing && !comments.isEmpty { setNeedsDisplay() }
     }
+
+    func shutdown() {
+        link?.invalidate()
+        link = nil
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil {
+            shutdown()
+        } else {
+            syncDisplayLink()
+            setNeedsDisplay()
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if bounds.size != preparedSize {
+            preparedKey = ""
+            setNeedsDisplay()
+        }
+    }
+
+    deinit { link?.invalidate() }
 
     private func playbackTime(at date: Date) -> Double {
         guard playing else { return anchorTime }
-        let dt: Double = max(0, date.timeIntervalSince(anchorDate))
-        let factor: Double = max(0.1, rate)
-        return anchorTime + dt * factor
+        let dt = max(0, date.timeIntervalSince(anchorDate))
+        return anchorTime + dt * max(0.1, rate)
     }
 
-    private func draw(in context: inout GraphicsContext, size: CGSize, at current: Double) {
-        guard active, !comments.isEmpty, size.width > 10, current.isFinite else { return }
-        let window = max(3.0, style.duration)
-        let area = max(0.2, min(1.0, style.area))
-        let usableHeight = max(60, (size.height - topInset - 36) * area)
+    private func ensurePrepared(size: CGSize) {
+        let key = "\(commentsKey)|\(Int(size.width.rounded()))x\(Int(size.height.rounded()))|\(Int(topInset.rounded()))|\(Int((style.scale * 100).rounded()))|\(Int((style.area * 100).rounded()))|\(Int((style.duration * 10).rounded()))|\(style.allowScroll)|\(style.allowTop)|\(style.allowBottom)|\(style.blockKeywords)|\(style.mergeDuplicates)"
+        if key == preparedKey { return }
+        preparedKey = key
+        preparedSize = size
+        let w = size.width
+        let h = size.height
+        guard w > 10, h > 10 else { prepared = []; return }
         let scale = max(0.7, min(2.0, style.scale))
-        let font = Font.system(size: 17 * scale, weight: .semibold)
-        let laneSpacing = max(22, 27 * scale)
-        let lanes = max(2, min(18, Int(usableHeight / laneSpacing)))
-        let laneH = usableHeight / CGFloat(lanes)
-        let low = current - window * 1.08 - 0.15
+        let fontSize = 17 * scale
+        let laneH = max(fontSize + 7, 24 * scale)
+        let area = max(0.2, min(1.0, style.area))
+        let usable = max(60, (h - topInset - 36) * area)
+        let scrollLanes = max(2, min(24, Int(usable / laneH)))
+        let fixedLanes = max(1, min(10, Int(usable / laneH)))
+        let window = max(3.0, style.duration)
+        let fixedDur = max(2.0, min(8.0, style.fixedDuration))
+        let gap = 28 * scale
+        let keywords = style.blockKeywords.components(separatedBy: CharacterSet(charactersIn: ",， \n\t、;；"))
+            .map { $0.trimmed.lowercased() }.filter { !$0.isEmpty }
+        var laneFree = [Double](repeating: -999, count: scrollLanes)
+        var topFree = [Double](repeating: -999, count: fixedLanes)
+        var bottomFree = [Double](repeating: -999, count: fixedLanes)
+        var lastSeen: [String: Double] = [:]
+        let ordered = comments.sorted { $0.time < $1.time }
+        var out: [PreparedComment] = []
+        out.reserveCapacity(min(ordered.count, 4000))
+        for item in ordered {
+            if !keywords.isEmpty {
+                let lower = item.text.lowercased()
+                if keywords.contains(where: { lower.contains($0) }) { continue }
+            }
+            if style.mergeDuplicates {
+                if let previous = lastSeen[item.text], item.time - previous < 4.0 { continue }
+                lastSeen[item.text] = item.time
+            }
+            let scalars = item.text.unicodeScalars
+            let ascii = scalars.filter { $0.value < 128 }.count
+            let wide = max(0, scalars.count - ascii)
+            let estimated = max(fontSize, CGFloat(wide) * fontSize + CGFloat(ascii) * fontSize * 0.56 + 8 * scale)
+            if item.mode == 4 || item.mode == 5 {
+                let isTop = item.mode == 5
+                if isTop ? !style.allowTop : !style.allowBottom { continue }
+                var slots = isTop ? topFree : bottomFree
+                var pick = 0
+                var earliest = Double.greatestFiniteMagnitude
+                for i in 0..<slots.count {
+                    if slots[i] <= item.time { pick = i; earliest = slots[i]; break }
+                    if slots[i] < earliest { earliest = slots[i]; pick = i }
+                }
+                let start = max(item.time, earliest == Double.greatestFiniteMagnitude ? item.time : slots[pick])
+                slots[pick] = start + fixedDur
+                if isTop { topFree = slots } else { bottomFree = slots }
+                let y = isTop ? topInset + 14 + CGFloat(pick) * laneH : h - 96 - CGFloat(pick) * laneH
+                out.append(PreparedComment(item: item, start: start, end: start + fixedDur, fixed: true, topFixed: isTop,
+                                           lane: pick, y: y, width: estimated, travel: estimated))
+            } else {
+                if !style.allowScroll { continue }
+                let travel = w + estimated + gap + 24
+                var pick = -1
+                var earliest = Double.greatestFiniteMagnitude
+                var earliestIdx = 0
+                for i in 0..<scrollLanes {
+                    if laneFree[i] <= item.time + 0.001 { pick = i; break }
+                    if laneFree[i] < earliest { earliest = laneFree[i]; earliestIdx = i }
+                }
+                let start: Double
+                if pick >= 0 {
+                    start = item.time
+                } else {
+                    pick = earliestIdx
+                    start = earliest
+                }
+                if start - item.time > 4.0 { continue }
+                laneFree[pick] = start + window * (estimated + gap) / max(1, travel)
+                let y = topInset + 14 + CGFloat(pick) * laneH
+                out.append(PreparedComment(item: item, start: start, end: start + window, fixed: false, topFixed: false,
+                                           lane: pick, y: y, width: estimated, travel: travel))
+            }
+        }
+        out.sort { $0.start < $1.start }
+        prepared = out
+    }
+
+    private func uiColor(for item: DanmakuItem, style: DanmakuStyleValue) -> UIColor {
+        if style.colorMode == "white" || (style.colorMode == "original" && item.color == 0) {
+            return .white
+        }
+        if style.colorMode == "custom" {
+            switch style.customColor {
+            case "yellow": return UIColor(red: 1.0, green: 0.86, blue: 0.30, alpha: 1)
+            case "cyan": return UIColor(red: 0.45, green: 0.90, blue: 1.0, alpha: 1)
+            case "green": return UIColor(red: 0.56, green: 0.95, blue: 0.56, alpha: 1)
+            case "pink": return UIColor(red: 1.0, green: 0.62, blue: 0.78, alpha: 1)
+            case "orange": return UIColor(red: 1.0, green: 0.66, blue: 0.32, alpha: 1)
+            case "blue": return UIColor(red: 0.58, green: 0.74, blue: 1.0, alpha: 1)
+            case "rose": return UIColor(red: 0.95, green: 0.35, blue: 0.46, alpha: 1)
+            default: return .white
+            }
+        }
+        let c = item.color
+        return UIColor(red: CGFloat((c >> 16) & 0xFF) / 255,
+                      green: CGFloat((c >> 8) & 0xFF) / 255,
+                      blue: CGFloat(c & 0xFF) / 255, alpha: 1)
+    }
+
+    private func renderedLine(for item: DanmakuItem, style: DanmakuStyleValue) -> RenderedLine {
+        if let cached = lineCache[item.id] { return cached }
+        let scale = max(0.7, min(2.0, style.scale))
+        let fontSize = 17 * scale
+        let weight: UIFont.Weight
+        switch style.weight {
+        case "regular": weight = .regular
+        case "heavy": weight = .heavy
+        default: weight = .semibold
+        }
+        let font = UIFont.systemFont(ofSize: fontSize, weight: weight)
+        let alpha = CGFloat(max(0.1, min(1.0, style.opacity)))
+        let color = uiColor(for: item, style: style)
+        var attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: color.withAlphaComponent(alpha)
+        ]
+        if style.stroke && style.strokePercent > 0 {
+            attrs[.strokeColor] = UIColor.black.withAlphaComponent(0.9 * alpha)
+            attrs[.strokeWidth] = -style.strokePercent
+        }
+        let attr = NSAttributedString(string: item.text, attributes: attrs)
+        let line = CTLineCreateWithAttributedString(attr as CFAttributedString)
+        var ascent: CGFloat = 0
+        var descent: CGFloat = 0
+        var leading: CGFloat = 0
+        let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
+        let result = RenderedLine(line: line, width: width, ascent: ascent, descent: descent)
+        lineCache[item.id] = result
+        return result
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard active, !comments.isEmpty, bounds.width > 10, bounds.height > 10 else { return }
+        let current = playbackTime(at: Date())
+        guard current.isFinite else { return }
+        let size = bounds.size
+        ensurePrepared(size: size)
+        guard !prepared.isEmpty, let cg = UIGraphicsGetCurrentContext() else { return }
+        let window = max(3.0, style.duration)
+        let fixedDur = max(2.0, min(8.0, style.fixedDuration))
+        let low = current - max(window, fixedDur) - 0.5
         let high = current + 0.15
-        var lo = 0, hi = comments.count
+        var lo = 0
+        var hi = prepared.count
         while lo < hi {
             let mid = (lo + hi) / 2
-            if comments[mid].time < low { lo = mid + 1 } else { hi = mid }
+            if prepared[mid].start < low { lo = mid + 1 } else { hi = mid }
         }
-        var index = lo
+        let cacheKey = "\(style.scale)|\(style.weight)|\(style.colorMode)|\(style.customColor)|\(style.stroke)|\(style.opacity)|\(style.strokePercent)"
+        if cacheKey != lineCacheKey {
+            lineCacheKey = cacheKey
+            lineCache.removeAll()
+        }
+        let scale = max(0.7, min(2.0, style.scale))
+        let alpha = CGFloat(max(0.1, min(1.0, style.opacity)))
+        let limit = max(8, min(240, style.maxCount))
         var drawn = 0
-        let limit = max(8, min(96, style.maxCount))
-        let whiteOnly = style.colorMode == "white"
-        let alpha = max(0.1, min(1.0, style.opacity))
-        let outline = max(1.0, 1.5 * scale)
-        while index < comments.count, drawn < limit {
-            let item = comments[index]
-            if item.time > high { break }
-            let age = current - item.time
-            if age >= 0 {
-                let fixed = item.mode == 4 || item.mode == 5
-                if fixed {
-                    let isTop = item.mode == 5
-                    if (isTop && !style.allowTop) || (!isTop && !style.allowBottom) {
-                        index += 1
-                        continue
-                    }
-                    if age <= 4.0 {
-                        let lane = item.id % max(1, lanes)
-                        let y = isTop
-                            ? topInset + 16 + CGFloat(lane) * laneH
-                            : size.height - 92 - CGFloat(item.id % 2) * laneH
-                        drawText(item, in: &context, at: CGPoint(x: size.width / 2, y: y), anchor: .center,
-                                 font: font, whiteOnly: whiteOnly, alpha: alpha, outline: outline)
-                        drawn += 1
-                    }
-                } else if style.allowScroll {
-                    let progress = age / window
-                    if progress <= 1.08 {
-                        let travel = size.width + 520 * scale
-                        let x = size.width - CGFloat(progress) * travel + 12
-                        let lane = item.id % max(1, lanes)
-                        let y = topInset + 16 + CGFloat(lane) * laneH
-                        drawText(item, in: &context, at: CGPoint(x: x, y: y), anchor: .leading,
-                                 font: font, whiteOnly: whiteOnly, alpha: alpha, outline: outline)
-                        drawn += 1
-                    }
-                }
-            }
+        var index = lo
+        cg.saveGState()
+        cg.textMatrix = .identity
+        cg.translateBy(x: 0, y: size.height)
+        cg.scaleBy(x: 1, y: -1)
+        while index < prepared.count && drawn < limit {
+            let entry = prepared[index]
             index += 1
+            if entry.start > high { break }
+            let age = current - entry.start
+            guard age >= 0 else { continue }
+            if entry.fixed {
+                guard age <= fixedDur else { continue }
+            } else {
+                guard age / window <= 1.06 else { continue }
+            }
+            let rendered = renderedLine(for: entry.item, style: style)
+            let actualW = rendered.width
+            let x: CGFloat
+            if entry.fixed {
+                x = (size.width - actualW) / 2
+            } else {
+                let progress = CGFloat(age / window)
+                x = size.width + 12 - progress * entry.travel
+                if x > size.width + 12 || x + actualW < -24 { continue }
+            }
+            let topY = entry.y + style.verticalOffset
+            if topY + 6 < 0 || topY > size.height { continue }
+            if style.background {
+                let padX = 6 * scale
+                let padY = 2 * scale
+                let box = CGRect(x: x - padX, y: topY - padY, width: actualW + 2 * padX,
+                                 height: rendered.ascent + rendered.descent + 2 * padY)
+                let flipped = CGRect(x: box.minX, y: size.height - box.maxY, width: box.width, height: box.height)
+                let path = CGPath(roundedRect: flipped, cornerWidth: 5 * scale, cornerHeight: 5 * scale, transform: nil)
+                cg.setFillColor(UIColor.black.withAlphaComponent(0.28 * alpha).cgColor)
+                cg.addPath(path)
+                cg.fillPath()
+            }
+            let baselineTop = topY + rendered.ascent
+            let baselineBottom = size.height - baselineTop
+            cg.textPosition = CGPoint(x: x, y: baselineBottom)
+            CTLineDraw(rendered.line, cg)
+            drawn += 1
         }
-    }
-
-    private func drawText(_ item: DanmakuItem, in context: inout GraphicsContext, at point: CGPoint, anchor: UnitPoint,
-                          font: Font, whiteOnly: Bool, alpha: Double, outline: CGFloat) {
-        let baseColor: Color
-        if whiteOnly || item.color == 0 {
-            baseColor = .white
-        } else {
-            baseColor = Color(red: Double((item.color >> 16) & 0xFF) / 255,
-                              green: Double((item.color >> 8) & 0xFF) / 255,
-                              blue: Double(item.color & 0xFF) / 255)
-        }
-        let text = Text(item.text).font(font).foregroundColor(baseColor.opacity(alpha))
-        if style.stroke {
-            var shadowed = context
-            shadowed.addFilter(.shadow(color: .black.opacity(0.9 * alpha), radius: outline, x: 0, y: 1.1))
-            shadowed.draw(text, at: point, anchor: anchor)
-        } else {
-            context.draw(text, at: point, anchor: anchor)
-        }
+        cg.restoreGState()
     }
 }
 

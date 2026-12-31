@@ -315,7 +315,7 @@ struct Details: View {
     }
     private var sourceButtonTitle: String {
         guard let line = currentLine else { return "选择源" }
-        return "\(line.site.name) · \(line.drive) · \(lineKindName(line))"
+        return "\(line.site.name) · \(line.optionTitle)"
     }
     private var heroBanner: some View {
         let width = UIScreen.main.bounds.width
@@ -440,7 +440,7 @@ struct Details: View {
                     }
                 }
                 if let line = currentLine {
-                    InfoChip(text: "\(line.drive) · \(lineKindName(line))", tint: Color.blue.opacity(0.22))
+                    InfoChip(text: line.optionTitle, tint: Color.blue.opacity(0.22))
                     if let info = line.infos[current] {
                         if let quality = info.quality, !quality.isEmpty { InfoChip(text: quality) }
                         if let size = info.size, !size.isEmpty { InfoChip(text: size) }
@@ -518,7 +518,7 @@ struct Details: View {
                 collectionButtons(show, library)
             }
             if let line = currentLine {
-                Text("已选：\(line.site.name) · \(line.flag.isEmpty ? line.drive : line.flag) · \(line.items.count) 集")
+                Text("已选：\(line.site.name) · \(line.optionTitle) · \(line.items.count) 集")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             } else if !loading {
                 Text("请先选择源和播放线路").font(.caption).foregroundStyle(.secondary)
@@ -579,8 +579,8 @@ struct Details: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         LazyHStack(spacing: 12) {
                             ForEach(siteLines) { line in
-                                SquareSourceCard(title: line.flag.isEmpty ? line.drive : line.flag,
-                                                 subtitle: "\(line.items.count) 集 · \(line.quality.isEmpty ? "自动" : line.quality)",
+                                SquareSourceCard(title: line.optionTitle,
+                                                 subtitle: "\(line.items.count) 集 · \(line.optionDetail().isEmpty ? "自动" : line.optionDetail())",
                                                  image: line.art ?? show.poster,
                                                  fallback: show.poster,
                                                  symbol: driveSymbol(line.drive),
@@ -606,8 +606,8 @@ struct Details: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         InfoChip(text: line.site.name, tint: Color.rose.opacity(0.24))
-                        InfoChip(text: line.drive)
-                        if !line.flag.isEmpty, line.flag != line.drive { InfoChip(text: line.flag, tint: Color.orange.opacity(0.2)) }
+                        InfoChip(text: line.optionTitle, tint: Color.orange.opacity(0.2))
+                        if line.drive != line.optionTitle { InfoChip(text: line.drive) }
                         if let info = line.infos[current] {
                             if let quality = info.quality, !quality.isEmpty { InfoChip(text: quality, tint: Color.blue.opacity(0.24)) }
                             if let size = info.size, !size.isEmpty { InfoChip(text: size) }
@@ -940,18 +940,8 @@ struct Details: View {
     }
 }
 
-private struct SourceDriveBucket: Identifiable {
-    let id: String
-    let lines: [Line]
-    var episodes: Int { Set(lines.flatMap { $0.items.keys }).count }
-}
-private struct SourceKindBucket: Identifiable {
-    let id: String
-    let lines: [Line]
-    var episodes: Int { Set(lines.flatMap { $0.items.keys }).count }
-}
-
-/// 右上角「选源」面板：先选源（显示该源总集数）→ 再选网盘（夸克/百度/UC…）→ 最后选原画/代码/代理。
+/// 右上角「选源」面板：先选源，再直接列出该猫源接口返回的全部原始线路（百度 / 百度无限 / 夸克…）。
+/// 不再按网盘或原画/代理折叠，接口下有什么选项就完整显示什么，用户自己挑线路和画质。
 struct SourcePickerSheet: View {
     let groups: [SiteGroup]
     let currentSite: String
@@ -959,39 +949,19 @@ struct SourcePickerSheet: View {
     let choose: (String, Line) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var siteID = ""
-    @State private var drive = ""
 
-    private var currentGroup: SiteGroup? { groups.first { $0.site.id == siteID } }
-    private var drives: [SourceDriveBucket] {
+    private var currentGroup: SiteGroup? { groups.first { $0.site.id == siteID } ?? groups.first }
+    private var options: [Line] {
         guard let group = currentGroup else { return [] }
-        var order: [String] = []
-        var map: [String: [Line]] = [:]
-        for line in group.lines {
-            if map[line.drive] == nil { order.append(line.drive) }
-            map[line.drive, default: []].append(line)
-        }
-        let preferOrder = ["夸克", "百度", "UC", "阿里", "115", "123", "直连"]
-        return order.sorted { a, b in
-            let ia = preferOrder.firstIndex(of: a) ?? 99, ib = preferOrder.firstIndex(of: b) ?? 99
-            return ia < ib
-        }.map { SourceDriveBucket(id: $0, lines: map[$0] ?? []) }
-    }
-    private var kinds: [SourceKindBucket] {
-        guard let driveLines = drives.first(where: { $0.id == drive })?.lines else { return [] }
-        var order: [String] = []
-        var map: [String: [Line]] = [:]
-        for line in driveLines {
-            let kind = lineKindName(line)
-            if map[kind] == nil { order.append(kind) }
-            map[kind, default: []].append(line)
-        }
-        let priority = ["原画", "代理", "代码", "默认"]
-        return order.sorted { a, b in
-            let ia = priority.firstIndex(of: a) ?? 99, ib = priority.firstIndex(of: b) ?? 99
-            return ia < ib
-        }.map { SourceKindBucket(id: $0, lines: map[$0] ?? []) }
+        var seen = Set<String>()
+        return group.lines.filter { seen.insert($0.id).inserted }
     }
     private func episodes(_ lines: [Line]) -> Int { Set(lines.flatMap { $0.items.keys }).count }
+    private func rowDetail(_ line: Line) -> String {
+        let detail = line.optionDetail()
+        let count = "\(line.items.count) 集"
+        return detail.isEmpty ? count : "\(detail) · \(count)"
+    }
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -999,7 +969,7 @@ struct SourcePickerSheet: View {
                 HStack(alignment: .center) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("选择播放源").font(.title2.bold())
-                        Text("先选源 → 再选网盘 → 再选原画 / 代码 / 代理").font(.caption).foregroundStyle(.secondary)
+                        Text("先选源 → 直接选择该源接口下的原始线路 / 画质").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
                     Button("关闭") { dismiss() }.font(.footnote.bold()).foregroundStyle(Color.rose)
@@ -1012,12 +982,9 @@ struct SourcePickerSheet: View {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 156), spacing: 10)], spacing: 10) {
                         ForEach(groups) { group in
                             let count = episodes(group.lines)
-                            let selected = siteID == group.site.id
+                            let selected = currentGroup?.site.id == group.site.id
                             Button {
-                                withAnimation(.snappy) {
-                                    siteID = group.site.id
-                                    drive = ""
-                                }
+                                withAnimation(.snappy) { siteID = group.site.id }
                             } label: {
                                 VStack(alignment: .leading, spacing: 5) {
                                     HStack(spacing: 6) {
@@ -1036,66 +1003,42 @@ struct SourcePickerSheet: View {
                 }
                 if let group = currentGroup {
                     Divider().overlay(Color.hairline)
-                    stepTitle("② 选择网盘", "\(group.site.name) · 共 \(episodes(group.lines)) 集")
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 10)], spacing: 10) {
-                        ForEach(drives) { bucket in
-                            let selected = drive == bucket.id
+                    stepTitle("② 选择线路 / 画质", "\(group.site.name) · \(options.count) 个接口选项 · 共 \(episodes(group.lines)) 集")
+                    VStack(spacing: 8) {
+                        ForEach(Array(options.enumerated()), id: \.offset) { _, line in
+                            let selected = line.id == currentLine
                             Button {
-                                withAnimation(.snappy) { drive = bucket.id }
+                                choose(group.site.id, line)
+                                dismiss()
                             } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack(spacing: 5) {
-                                        Image(systemName: drivePickerSymbol(bucket.id)).font(.system(size: 12, weight: .bold))
-                                        Text(bucket.id).font(.system(size: 14, weight: .bold)).lineLimit(1)
-                                        Spacer(minLength: 0)
-                                        if selected { Image(systemName: "checkmark.circle.fill").font(.system(size: 12, weight: .bold)).foregroundStyle(Color.rose) }
+                                HStack(spacing: 10) {
+                                    Image(systemName: drivePickerSymbol(line.drive))
+                                        .font(.system(size: 14, weight: .bold)).frame(width: 28)
+                                        .foregroundStyle(selected ? Color.rose : Color.ink.opacity(0.82))
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(line.optionTitle).font(.system(size: 15, weight: .bold)).lineLimit(1)
+                                            .minimumScaleFactor(0.8)
+                                        Text(rowDetail(line)).font(.system(size: 11, weight: .semibold))
+                                            .foregroundStyle(Color.ink.opacity(0.6)).lineLimit(1)
                                     }
-                                    Text("\(bucket.episodes) 集 · \(bucket.lines.count) 条").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.ink.opacity(0.62))
+                                    Spacer(minLength: 6)
+                                    Image(systemName: selected ? "checkmark.circle.fill" : "chevron.right")
+                                        .font(.system(size: 12, weight: .bold))
+                                        .foregroundStyle(selected ? Color.rose : Color.ink.opacity(0.42))
                                 }
-                                .padding(11).frame(maxWidth: .infinity, alignment: .leading)
-                                .panel(13, selected: selected)
+                                .padding(.horizontal, 14).frame(height: 56)
+                                .panel(14, selected: selected)
                             }.buttonStyle(Press())
                         }
                     }
-                    if !drive.isEmpty {
-                        Divider().overlay(Color.hairline)
-                        stepTitle("③ 选择线路类型", "\(drive) · \(kinds.reduce(0) { $0 + $1.episodes }) 集")
-                        VStack(spacing: 8) {
-                            ForEach(kinds) { bucket in
-                                let line = bucket.lines.max { ($0.items.count) < ($1.items.count) } ?? bucket.lines[0]
-                                let selected = line.id == currentLine
-                                Button {
-                                    choose(siteID, line)
-                                    dismiss()
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        Image(systemName: kindSymbol(bucket.id)).font(.system(size: 14, weight: .bold)).frame(width: 28)
-                                            .foregroundStyle(selected ? Color.rose : Color.ink.opacity(0.82))
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(bucket.id).font(.system(size: 15, weight: .bold))
-                                            Text("\(line.flag.isEmpty ? line.drive : line.flag)\(line.quality.isEmpty ? "" : " · \(line.quality)")").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.ink.opacity(0.6)).lineLimit(1)
-                                        }
-                                        Spacer(minLength: 6)
-                                        Text("\(bucket.episodes) 集").font(.system(size: 12, weight: .bold)).foregroundStyle(Color.ink.opacity(0.72))
-                                        Image(systemName: selected ? "checkmark.circle.fill" : "chevron.right").font(.system(size: 12, weight: .bold)).foregroundStyle(selected ? Color.rose : Color.ink.opacity(0.42))
-                                    }
-                                    .padding(.horizontal, 14).frame(height: 54)
-                                    .panel(14, selected: selected)
-                                }.buttonStyle(Press())
-                            }
-                        }
-                    }
+                    Text("以上选项全部来自当前猫源接口的 vod_play_from（包括百度、百度无限、夸克等全部线路），不合并、不隐藏；点选哪条就按哪条解析。")
+                        .font(.caption2).foregroundStyle(.secondary).lineSpacing(2).padding(.top, 2)
                 }
-                Text("选择完成后，详情页下方只展示 TMDB 刮削的干净分集信息；每个线路实际可播集数与是否缺集以列表为准。")
-                    .font(.caption2).foregroundStyle(.secondary).lineSpacing(2).padding(.top, 2)
             }.padding(.horizontal, 20).padding(.top, 22).padding(.bottom, 36)
         }
         .background(LinearGradient(colors: [.wine, Color.canvasDeep], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
         .onAppear {
             if siteID.isEmpty { siteID = currentSite.isEmpty ? (groups.first?.site.id ?? "") : currentSite }
-            if drive.isEmpty, let line = groups.flatMap({ $0.lines }).first(where: { $0.id == currentLine }) {
-                drive = line.drive
-            }
         }
     }
     private func stepTitle(_ title: String, _ subtitle: String) -> some View {
@@ -1113,14 +1056,6 @@ struct SourcePickerSheet: View {
         case "阿里": return "externaldrive.fill"
         case "直连": return "link"
         default: return "folder.fill"
-        }
-    }
-    private func kindSymbol(_ kind: String) -> String {
-        switch kind {
-        case "原画": return "sparkles.tv"
-        case "代理": return "arrow.triangle.2.circlepath"
-        case "代码": return "chevron.left.forwardslash.chevron.right"
-        default: return "play.rectangle.fill"
         }
     }
 }

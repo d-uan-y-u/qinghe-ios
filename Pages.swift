@@ -291,7 +291,7 @@ extension LibraryView {
                     Text("播放失败时不会自动改线路或清晰度，请在播放器里手动切换。")
                         .font(.caption2).foregroundStyle(.secondary)
                     row("link", "打开视频直链", "", .link)
-                    Text("Qinghe映 1.1.0 (20) · 影视资料来自 TMDB 官网、豆瓣及所选站点。This product uses the TMDB API but is not endorsed or certified by TMDB.")
+                    Text("Qinghe映 1.1.0 (21) · 影视资料来自 TMDB 官网、豆瓣及所选站点。This product uses the TMDB API but is not endorsed or certified by TMDB.")
                         .font(.caption).foregroundStyle(.secondary).padding(.vertical, 14)
                 }.padding(.horizontal, 20)
             }
@@ -1652,7 +1652,7 @@ struct PlaybackSettingsPage: View {
                         Label("音轨 / 内嵌字幕切换、2 倍速长按、自动连播与断点续播", systemImage: "captions.bubble")
                     }.font(.footnote).foregroundStyle(Color.ink.opacity(0.74)).padding(16).frame(maxWidth: .infinity, alignment: .leading).panel(18)
 
-                    Text("Qinghe映 1.1.0 (20) · AetherEngine is licensed under LGPL-3.0 with App Store exception.")
+                    Text("Qinghe映 1.1.0 (21) · AetherEngine is licensed under LGPL-3.0 with App Store exception.")
                         .font(.caption2).foregroundStyle(.secondary).padding(.vertical, 10).padding(.horizontal, 4)
                 }.padding(.horizontal, 20)
             }

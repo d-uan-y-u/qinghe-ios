@@ -1030,9 +1030,13 @@ final class StreamPatchLoader: NSObject, AVAssetResourceLoaderDelegate {
                     return
                 }
                 self.resolvedSources = stream.sources
+                var usedNames: [String: Int] = [:]
                 self.qualityChoices = stream.sources.enumerated().map { index, source in
-                    let name = source.label.isEmpty ? line.quality : source.label
-                    return name.isEmpty ? "线路 \(index + 1)" : name
+                    let raw = source.label.isEmpty ? line.quality : source.label
+                    let base = raw.isEmpty ? "线路 \(index + 1)" : raw
+                    let seen = usedNames[base, default: 0]
+                    usedNames[base] = seen + 1
+                    return seen == 0 ? base : "\(base) · 线路 \(seen + 1)"
                 }
                 self.qualityQueue = Array(stream.sources.dropFirst())
                 self.qualityIndex = 0
@@ -1465,8 +1469,6 @@ struct Cinema: View {
     @State private var hud: HUDMessage? = nil
     @State private var fill = false
     @State private var sheetSite = ""
-    @State private var sheetDrive = ""
-    @State private var sheetKind = ""
     @State private var danmakuOn = false
     @State private var onlineSubtitleOn = false
     @State private var panelError = ""
@@ -1508,13 +1510,21 @@ struct Cinema: View {
     @AppStorage("danmakuScale") var danmakuScale = 1.0
     @AppStorage("danmakuOpacity") var danmakuOpacity = 1.0
     @AppStorage("danmakuSpeed") var danmakuSpeed = "standard"
-    @AppStorage("danmakuArea") var danmakuArea = "half"
+    @AppStorage("danmakuArea") var danmakuArea = "twoThirds"
     @AppStorage("danmakuDensity") var danmakuDensity = "standard"
+    @AppStorage("danmakuMaxCount") var danmakuMaxCount = 90
     @AppStorage("danmakuAllowScroll") var danmakuAllowScroll = true
     @AppStorage("danmakuAllowTop") var danmakuAllowTop = true
     @AppStorage("danmakuAllowBottom") var danmakuAllowBottom = true
     @AppStorage("danmakuColorMode") var danmakuColorMode = "original"
     @AppStorage("danmakuStroke") var danmakuStroke = true
+    @AppStorage("danmakuStrokeWidth") var danmakuStrokeWidth = 8.0
+    @AppStorage("danmakuWeight") var danmakuWeight = "semibold"
+    @AppStorage("danmakuCustomColor") var danmakuCustomColor = "white"
+    @AppStorage("danmakuVerticalOffset") var danmakuVerticalOffset = 0.0
+    @AppStorage("danmakuBackground") var danmakuBackground = false
+    @AppStorage("danmakuBlockKeywords") var danmakuBlockKeywords = ""
+    @AppStorage("danmakuMergeDuplicates") var danmakuMergeDuplicates = false
     // build19：动效相关开关（和设置页「界面与动效」一一对应）
     @AppStorage("animPlayer") var animPlayer = true
     @AppStorage("playerSubtitleAvoid") var playerSubtitleAvoid = true
@@ -1523,23 +1533,19 @@ struct Cinema: View {
     private var danmakuStyle: DanmakuStyleValue {
         let window: Double
         switch danmakuSpeed {
-        case "slow": window = 11.5
+        case "slow": window = 12.0
         case "fast": window = 6.2
+        case "ultraFast": window = 4.6
         default: window = 8.5
         }
         let area: CGFloat
         switch danmakuArea {
         case "third": area = 0.33
-        case "twoThirds": area = 0.67
+        case "half": area = 0.5
         case "full": area = 1.0
-        default: area = 0.5
+        default: area = 0.67
         }
-        let limit: Int
-        switch danmakuDensity {
-        case "low": limit = 20
-        case "high": limit = 72
-        default: limit = 42
-        }
+        let limit = max(20, min(220, danmakuMaxCount))
         return DanmakuStyleValue(scale: CGFloat(max(0.7, min(2.0, danmakuScale))),
                                  opacity: max(0.2, min(1.0, danmakuOpacity)),
                                  duration: window,
@@ -1549,7 +1555,15 @@ struct Cinema: View {
                                  allowTop: danmakuAllowTop,
                                  allowBottom: danmakuAllowBottom,
                                  colorMode: danmakuColorMode,
-                                 stroke: danmakuStroke)
+                                 stroke: danmakuStroke,
+                                 strokePercent: max(0, min(20, danmakuStrokeWidth)),
+                                 weight: danmakuWeight,
+                                 customColor: danmakuCustomColor,
+                                 verticalOffset: CGFloat(max(-160, min(160, danmakuVerticalOffset))),
+                                 background: danmakuBackground,
+                                 blockKeywords: danmakuBlockKeywords,
+                                 mergeDuplicates: danmakuMergeDuplicates,
+                                 fixedDuration: 4.0)
     }
     private var canAnimate: Bool { animPlayer }
     private var subtitleLift: CGFloat { playerSubtitleAvoid ? 108 : 34 }
@@ -1559,11 +1573,6 @@ struct Cinema: View {
                            color: SubtitleStyleValue.color(for: subtitleColor),
                            shiftX: CGFloat(subtitleShiftX),
                            shiftY: CGFloat(subtitleShiftY))
-    }
-    private struct SourceBucket: Identifiable {
-        let name: String
-        let lines: [Line]
-        var id: String { name }
     }
     private var extrasKey: String { "\(engine.episode)|\(danmakuOn)|\(onlineSubtitleOn)|\(danmuAPI)|\(openSubtitleKey)|\(danmakuProvider)|\(subtitleProvider)" }
 
@@ -1583,29 +1592,14 @@ struct Cinema: View {
     }
     private var panelGroup: SiteGroup? { sourceGroups.first { $0.site.id == sheetSite } ?? sourceGroups.first }
     private var panelLines: [Line] { panelGroup?.lines ?? [] }
-    private var panelDrives: [SourceBucket] {
-        var order: [String] = []
-        var map: [String: [Line]] = [:]
-        for line in panelLines {
-            if map[line.drive] == nil { order.append(line.drive) }
-            map[line.drive, default: []].append(line)
-        }
-        let rank = ["夸克", "百度", "UC", "阿里", "115", "123", "直连"]
-        return order.sorted { (rank.firstIndex(of: $0) ?? 99) < (rank.firstIndex(of: $1) ?? 99) }
-            .map { SourceBucket(name: $0, lines: map[$0] ?? []) }
+    private var panelLineOptions: [Line] {
+        var seen = Set<String>()
+        return panelLines.filter { seen.insert($0.id).inserted }
     }
-    private var panelKinds: [SourceBucket] {
-        let source = panelDrives.first { $0.name == sheetDrive }?.lines ?? panelLines
-        var order: [String] = []
-        var map: [String: [Line]] = [:]
-        for line in source {
-            let kind = lineKindName(line)
-            if map[kind] == nil { order.append(kind) }
-            map[kind, default: []].append(line)
-        }
-        let rank = ["原画", "代理", "代码", "默认"]
-        return order.sorted { (rank.firstIndex(of: $0) ?? 99) < (rank.firstIndex(of: $1) ?? 99) }
-            .map { SourceBucket(name: $0, lines: map[$0] ?? []) }
+    private func panelLineSubtitle(_ line: Line) -> String {
+        let count = "\(episodeCount([line])) 集"
+        let detail = line.optionDetail(episode: engine.episode)
+        return detail.isEmpty ? count : "\(count) · \(detail)"
     }
     private func episodeCount(_ lines: [Line]) -> Int { Set(lines.flatMap { $0.items.keys }).count }
     private var failedLine: Line? {
@@ -1706,8 +1700,6 @@ struct Cinema: View {
         if panel == .sources { clearPanel(); return }
         let line = source ?? session.lines.first { $0.id == session.preferred } ?? session.lines.first
         sheetSite = line?.site.id ?? ""
-        sheetDrive = line?.drive ?? ""
-        sheetKind = line.map { lineKindName($0) } ?? ""
         panelError = engine.problem ?? ""
         failedLineID = engine.active.isEmpty ? (line?.id ?? "") : engine.active
         hideTask?.cancel()
@@ -2192,6 +2184,7 @@ struct Cinema: View {
             .allowsHitTesting(false)
         DanmakuOverlay(comments: extras.danmaku, time: engine.elapsed, playing: !engine.paused,
                        rate: Double(engine.rate), active: danmakuOn, topInset: 58, style: danmakuStyle)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         OnlineSubtitleOverlay(cues: extras.onlineSubs, time: engine.elapsed, active: onlineSubtitleOn, style: subtitleStyle, bottomInset: visible ? subtitleLift : 34)
     }
     private func content(_ size: CGSize) -> some View {
@@ -2293,7 +2286,7 @@ struct Cinema: View {
     private var bufferingView: some View {
         VStack(spacing: 10) {
             ProgressView().tint(.white)
-            Text("正在加载 \(source?.drive ?? "线路")\(engine.quality.isEmpty ? "" : " · \(engine.quality)")…")
+            Text("正在加载 \(source?.optionTitle ?? "线路")\(engine.quality.isEmpty ? "" : " · \(engine.quality)")…")
                 .font(.caption).foregroundStyle(.white.opacity(0.72))
                 .opacity(visible ? 0 : 1)
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
@@ -2487,19 +2480,19 @@ struct Cinema: View {
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 7) {
                     Image(systemName: driveSymbol(source?.drive ?? "")).font(.system(size: 12, weight: .bold)).foregroundStyle(Color.rose)
-                    Text(source.map { "\($0.site.name) · \($0.flag.isEmpty ? $0.drive : $0.flag)" } ?? "选择播放线路")
+                    Text(source.map { "\($0.site.name) · \($0.optionTitle)" } ?? "选择播放线路")
                         .font(.system(size: 12, weight: .bold)).foregroundStyle(.white.opacity(0.78)).lineLimit(1)
                     Spacer(minLength: 6)
                     Text("源 \(sourceGroups.count) 个 · 线路 \(sourceGroups.reduce(0) { $0 + $1.lines.count }) 条")
                         .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.white.opacity(0.5)).lineLimit(1)
                 }
                 HStack(spacing: 6) {
-                    Text("选源偏好").font(.system(size: 10.5, weight: .bold)).foregroundStyle(.white.opacity(0.52))
+                    Text("解析偏好").font(.system(size: 10.5, weight: .bold)).foregroundStyle(.white.opacity(0.52))
                     ForEach(["原画优先", "代理优先"], id: \.self) { value in
                         let icon = value == "原画优先" ? "sparkles.tv" : "arrow.triangle.2.circlepath"
                         Button {
                             qualityPreference = value
-                            flashHUD(HUDMessage(symbol: "slider.horizontal.3", text: "选源偏好：\(value)", detail: "换线路时优先按此偏好解析清晰度"), delay: 1.0)
+                            flashHUD(HUDMessage(symbol: "slider.horizontal.3", text: "解析偏好：\(value)", detail: "仅决定同一条线路返回多条清晰度时的默认优先，不会隐藏可选线路"), delay: 1.1)
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: icon).font(.system(size: 10, weight: .bold))
@@ -2510,18 +2503,13 @@ struct Cinema: View {
                     Spacer(minLength: 0)
                     if !pendingLine.isEmpty || engine.switching { ProgressView().controlSize(.mini) }
                 }
-                sourceStepRow("1", "选源", subtitle: "每个源可播集数 / 线路数") {
+                sourceStepRow("1", "选源", subtitle: "每个源可播集数 / 接口线路数") {
                     ForEach(sourceGroups) { group in
                         let selected = panelGroup?.site.id == group.site.id
                         Button {
                             panelError = ""
                             failedLineID = ""
-                            let first = group.lines.first { $0.id == engine.active } ?? group.lines.first
-                            let pick = {
-                                sheetSite = group.site.id
-                                sheetDrive = first?.drive ?? ""
-                                sheetKind = first.map { lineKindName($0) } ?? ""
-                            }
+                            let pick = { sheetSite = group.site.id }
                             if canAnimate { withAnimation(.snappy(duration: 0.22)) { pick() } } else { pick() }
                         } label: {
                             sourceImageCard(selected: selected, title: group.site.name,
@@ -2530,41 +2518,39 @@ struct Cinema: View {
                         }.buttonStyle(Press())
                     }
                 }
-                sourceStepRow("2", "网盘", subtitle: "\(panelGroup?.site.name ?? "当前源") 下可用网盘") {
-                    ForEach(panelDrives) { bucket in
-                        let selected = sheetDrive == bucket.name
+                sourceStepRow("2", "线路 / 画质", subtitle: "\(panelGroup?.site.name ?? "当前源") 接口下全部 \(panelLineOptions.count) 个选项") {
+                    ForEach(panelLineOptions) { line in
+                        let selected = pendingLine.isEmpty ? line.id == engine.active : line.id == pendingLine
                         Button {
-                            let first = bucket.lines.first
-                            let pick = {
-                                sheetDrive = bucket.name
-                                sheetKind = first.map { lineKindName($0) } ?? ""
-                            }
-                            if canAnimate { withAnimation(.snappy(duration: 0.2)) { pick() } } else { pick() }
+                            failedLineID = ""
+                            switchTo(line)
                         } label: {
-                            sourceImageCard(selected: selected, title: bucket.name,
-                                            subtitle: "\(episodeCount(bucket.lines)) 集 · \(bucket.lines.count) 条",
-                                            symbol: driveSymbol(bucket.name), width: 128)
+                            sourceLineCard(selected: selected, title: line.optionTitle,
+                                           subtitle: panelLineSubtitle(line),
+                                           symbol: driveSymbol(line.drive), width: 156)
                         }.buttonStyle(Press())
                     }
                 }
-                sourceStepRow("3", "类型", subtitle: "原画 / 代理 / 代码，点选即切换") {
-                    ForEach(panelKinds) { bucket in
-                        let line = bucket.lines.max { $0.items.count < $1.items.count } ?? bucket.lines[0]
-                        let selected = line.id == engine.active || (sheetKind == bucket.name && line.site.id == panelGroup?.site.id)
-                        Button {
-                            sheetKind = bucket.name
-                            switchTo(line)
-                        } label: {
-                            sourceKindCard(selected: selected, kind: bucket.name,
-                                           subtitle: "\(episodeCount(bucket.lines)) 集",
-                                           detail: line.flag.isEmpty ? line.drive : line.flag, width: 122)
-                        }.buttonStyle(Press())
+                if !engine.qualityChoices.isEmpty {
+                    sourceStepRow("3", "清晰度", subtitle: "当前线路解析出的 \(engine.qualityChoices.count) 条画质") {
+                        ForEach(Array(engine.qualityChoices.enumerated()), id: \.offset) { index, name in
+                            let selected = engine.qualityIndex == index
+                            Button {
+                                guard !selected else { return }
+                                engine.selectQuality(index)
+                                flashHUD(HUDMessage(symbol: "sparkles.tv", text: "正在切换清晰度", detail: name), delay: 0.9)
+                            } label: {
+                                sourceLineCard(selected: selected, title: name,
+                                               subtitle: "当前线路 · 第 \(index + 1) 路",
+                                               symbol: selected ? "checkmark.circle.fill" : "sparkles.tv", width: 124)
+                            }.buttonStyle(Press())
+                        }
                     }
                 }
                 if !pendingLine.isEmpty || engine.switching {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
-                        Text("正在连接 \(failedLine?.site.name ?? source?.site.name ?? "") · \(failedLine?.drive ?? source?.drive ?? "")…")
+                        Text("正在连接 \(failedLine?.site.name ?? source?.site.name ?? "") · \(failedLine?.optionTitle ?? source?.optionTitle ?? "")…")
                             .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
@@ -2606,13 +2592,13 @@ struct Cinema: View {
         .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(selected ? Color.rose : Color.white.opacity(0.16), lineWidth: selected ? 1.6 : 0.7))
     }
-    private func sourceKindCard(selected: Bool, kind: String, subtitle: String, detail: String, width: CGFloat) -> some View {
+    private func sourceLineCard(selected: Bool, title: String, subtitle: String, symbol: String, width: CGFloat) -> some View {
         HStack(spacing: 7) {
-            Image(systemName: kind == "原画" ? "sparkles.tv" : (kind == "代理" ? "arrow.triangle.2.circlepath" : "chevron.left.forwardslash.chevron.right"))
+            Image(systemName: symbol)
                 .font(.system(size: 13, weight: .bold)).foregroundStyle(selected ? Color.rose : .white.opacity(0.85))
             VStack(alignment: .leading, spacing: 1) {
-                Text(kind).font(.system(size: 12.5, weight: .bold))
-                Text("\(subtitle) · \(detail)").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(.white.opacity(0.62)).lineLimit(1)
+                Text(title).font(.system(size: 12.5, weight: .bold)).lineLimit(1).minimumScaleFactor(0.78)
+                Text(subtitle).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(.white.opacity(0.62)).lineLimit(1)
             }
             Spacer(minLength: 0)
         }
@@ -2791,10 +2777,19 @@ struct Cinema: View {
             }.padding(.vertical, 2)
         }
     }
-    /// build19：弹幕专属二级设置面板（从弹幕面板进入，和字幕设置并列，不再把一堆选项塞进全屏设置）。
+    /// 弹幕专属二级设置面板：密度、字号、透明度、速度、区域、字重、颜色、描边、位置、背景、屏蔽词等全部自由调。
     private var danmakuStylePanel: some View {
         FitHeightScroll(maxHeight: panelPlacement == "right" ? 520 : 292) {
             VStack(alignment: .leading, spacing: 11) {
+                settingSection("同屏密度（同时显示上限 \(danmakuMaxCount) 条）") {
+                    settingIntChips([30, 60, 90, 140, 200], suffix: "条", selected: danmakuMaxCount) { danmakuMaxCount = $0 }
+                    HStack(spacing: 8) {
+                        Text("疏").font(.system(size: 10.5, weight: .bold)).foregroundStyle(.white.opacity(0.52))
+                        Slider(value: Binding(get: { Double(danmakuMaxCount) }, set: { danmakuMaxCount = Int($0) }),
+                               in: 20...220, step: 10).tint(Color.rose)
+                        Text("密").font(.system(size: 10.5, weight: .bold)).foregroundStyle(.white.opacity(0.52))
+                    }.frame(height: 24)
+                }
                 settingSection("字号") {
                     HStack(spacing: 10) {
                         Slider(value: $danmakuScale, in: 0.75...1.8, step: 0.05).tint(Color.rose)
@@ -2812,13 +2807,13 @@ struct Cinema: View {
                     }.frame(height: 28)
                 }
                 settingSection("滚动速度") {
-                    settingChips([("slow", "慢"), ("standard", "标准"), ("fast", "快")], selected: danmakuSpeed) { danmakuSpeed = $0 }
+                    settingChips([("slow", "慢"), ("standard", "标准"), ("fast", "快"), ("ultraFast", "极速")], selected: danmakuSpeed) { danmakuSpeed = $0 }
                 }
                 settingSection("显示区域") {
                     settingChips([("third", "1/3 屏"), ("half", "1/2 屏"), ("twoThirds", "2/3 屏"), ("full", "全屏")], selected: danmakuArea) { danmakuArea = $0 }
                 }
-                settingSection("同屏密度") {
-                    settingChips([("low", "少"), ("standard", "标准"), ("high", "多")], selected: danmakuDensity) { danmakuDensity = $0 }
+                settingSection("字体字重") {
+                    settingChips([("regular", "常规"), ("semibold", "加粗"), ("heavy", "特粗")], selected: danmakuWeight) { danmakuWeight = $0 }
                 }
                 settingSection("显示类型") {
                     HStack(spacing: 6) {
@@ -2828,13 +2823,55 @@ struct Cinema: View {
                     }
                 }
                 settingSection("弹幕颜色") {
-                    settingChips([("original", "原彩色"), ("white", "统一白色")], selected: danmakuColorMode) { danmakuColorMode = $0 }
+                    settingChips([("original", "原彩色"), ("white", "统一白色"), ("custom", "自选颜色")], selected: danmakuColorMode) { danmakuColorMode = $0 }
+                    if danmakuColorMode == "custom" {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(SubtitleStyleValue.palette, id: \.id) { item in
+                                    Button { danmakuCustomColor = item.id } label: {
+                                        HStack(spacing: 5) {
+                                            Circle().fill(item.color).frame(width: 13, height: 13)
+                                                .overlay(Circle().stroke(.black.opacity(0.35), lineWidth: 0.6))
+                                            Text(item.name).font(.system(size: 12, weight: .bold)).lineLimit(1)
+                                        }.padding(.horizontal, 10).frame(height: 30).glass(10, selected: danmakuCustomColor == item.id)
+                                    }.buttonStyle(Press())
+                                }
+                            }
+                        }
+                    }
                 }
-                settingSection("描边") {
-                    settingChips([("on", "保留描边"), ("off", "取消描边")], selected: danmakuStroke ? "on" : "off") { danmakuStroke = $0 == "on" }
+                settingSection("描边与背景") {
+                    HStack(spacing: 6) {
+                        hudToggle("保留描边", $danmakuStroke, "textformat")
+                        hudToggle("半透明底", $danmakuBackground, "rectangle.fill")
+                    }
+                    if danmakuStroke {
+                        settingChips([("4", "细"), ("8", "标准"), ("12", "粗"), ("16", "超粗")],
+                                     selected: String(Int(danmakuStrokeWidth.rounded()))) { value in
+                            danmakuStrokeWidth = Double(value) ?? 8
+                        }
+                    }
+                }
+                settingSection("弹幕整体位置（负值上移 / 正值下移）") {
+                    HStack(spacing: 10) {
+                        Slider(value: $danmakuVerticalOffset, in: -140...140, step: 5).tint(Color.rose)
+                        Text(danmakuOffsetLabel)
+                            .font(.system(size: 11.5, weight: .bold)).monospacedDigit()
+                            .foregroundStyle(.white.opacity(0.76)).frame(width: 62, alignment: .trailing)
+                    }.frame(height: 28)
+                }
+                settingSection("重复与屏蔽") {
+                    HStack(spacing: 6) {
+                        hudToggle("合并重复刷屏", $danmakuMergeDuplicates, "square.stack.3d.down.right")
+                    }
+                    TextField("关键词屏蔽：空格或逗号分隔，例如 广告 前排 打卡", text: $danmakuBlockKeywords)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .font(.system(size: 11.5)).padding(.horizontal, 10).frame(height: 34).panel(10)
+                    Text("设置实时生效并自动记住；屏蔽词会同时从屏幕弹幕里过滤掉。")
+                        .font(.system(size: 10.5)).foregroundStyle(.white.opacity(0.52)).lineSpacing(1.5)
                 }
                 HStack(spacing: 10) {
-                    Text("弹幕样式自动记住，对所有剧集和猫源弹幕生效。")
+                    Text("弹幕样式对所有剧集和猫源弹幕生效。")
                         .font(.caption2).foregroundStyle(.white.opacity(0.56)).lineLimit(2)
                     Spacer(minLength: 6)
                     Button {
@@ -2848,24 +2885,37 @@ struct Cinema: View {
             }
         }
     }
+    private var danmakuOffsetLabel: String {
+        if abs(danmakuVerticalOffset) < 0.5 { return "默认" }
+        let value = Int(abs(danmakuVerticalOffset))
+        return danmakuVerticalOffset < 0 ? "上移 \(value)pt" : "下移 \(value)pt"
+    }
     private func resetDanmakuStyle() {
         danmakuScale = 1.0
         danmakuOpacity = 1.0
         danmakuSpeed = "standard"
-        danmakuArea = "half"
+        danmakuArea = "twoThirds"
         danmakuDensity = "standard"
+        danmakuMaxCount = 90
         danmakuAllowScroll = true
         danmakuAllowTop = true
         danmakuAllowBottom = true
         danmakuColorMode = "original"
         danmakuStroke = true
+        danmakuStrokeWidth = 8.0
+        danmakuWeight = "semibold"
+        danmakuCustomColor = "white"
+        danmakuVerticalOffset = 0.0
+        danmakuBackground = false
+        danmakuBlockKeywords = ""
+        danmakuMergeDuplicates = false
     }
     private var panelErrorView: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(panelError).font(.footnote).foregroundStyle(.white.opacity(0.9)).lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 16) {
-                if let line = failedLine { Button("重试 \(line.site.name) · \(line.drive)") { switchTo(line) } }
+                if let line = failedLine { Button("重试 \(line.site.name) · \(line.optionTitle)") { switchTo(line) } }
                 if isAuthorizationProblem(panelError) { Button("去网盘登录") { openLogin() } }
                 Spacer(minLength: 0)
             }.font(.footnote.bold()).foregroundStyle(Color.rose)
@@ -3038,7 +3088,7 @@ struct Cinema: View {
     private var infoPanel: some View {
         let quality = [engine.quality.isEmpty ? (engine.streamInfo?.quality ?? "") : engine.quality, engine.resolution]
             .filter { !$0.trimmed.isEmpty }.joined(separator: " · ")
-        let line = [source?.site.name, source?.drive, source?.flag].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        let line = [source?.site.name, source?.optionTitle, (source?.drive != source?.optionTitle ? source?.drive : nil)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         let size = [engine.streamInfo?.size ?? "", engine.bytesTransferred > 0 ? "已下载 \(formatBytes(engine.bytesTransferred))" : ""]
             .filter { !$0.isEmpty }.joined(separator: " · ")
         let rows: [(String, String)] = [
@@ -3311,7 +3361,7 @@ struct Cinema: View {
                 .font(.system(size: 26, weight: .semibold)).foregroundStyle(Color.rose)
             Text(failure).font(.subheadline).multilineTextAlignment(.center).lineLimit(5)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("当前线路：\(failedLine?.site.name ?? source?.site.name ?? "") · \(failedLine.map { $0.flag.isEmpty ? $0.drive : $0.flag } ?? source?.drive ?? "")\(engine.quality.isEmpty ? "" : " · \(engine.quality)")")
+            Text("当前线路：\(failedLine?.site.name ?? source?.site.name ?? "") · \(failedLine?.optionTitle ?? source?.optionTitle ?? "")\(engine.quality.isEmpty ? "" : " · \(engine.quality)")")
                 .font(.caption).foregroundStyle(.secondary)
             HStack(spacing: 18) {
                 Button("重试") { retryCurrent() }

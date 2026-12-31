@@ -44,12 +44,11 @@ jobs:
           test -x "$APP/Qinghe"
           rm -rf Payload && mkdir Payload
           cp -R "$APP" Payload/
-          zip -qry Qinghe-1.1.0-build20-unsigned.ipa Payload
-          ls -l Qinghe-1.1.0-build20-unsigned.ipa
+          zip -qry Qinghe-1.1.0-build21-unsigned.ipa Payload
+          ls -l Qinghe-1.1.0-build21-unsigned.ipa
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: Qinghe-1.1.0-build20-unsigned-ipa
-          path: Qinghe-1.1.0-build20-unsigned.ipa
-
+          name: Qinghe-1.1.0-build21-unsigned-ipa
+          path: Qinghe-1.1.0-build21-unsigned.ipa
